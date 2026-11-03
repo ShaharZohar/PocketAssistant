@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -37,6 +38,19 @@ data class OllamaStreamChunk(
     val done: Boolean = false
 )
 
+@Serializable
+data class OllamaModelEntry(
+    val name: String,
+    val model: String = "",
+    val modified_at: String = "",
+    val size: Long = 0L
+)
+
+@Serializable
+data class OllamaTagsResponse(
+    val models: List<OllamaModelEntry> = emptyList()
+)
+
 class OllamaService {
 
     private val jsonParser = Json {
@@ -49,9 +63,21 @@ class OllamaService {
             json(jsonParser)
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 30_000
+            connectTimeoutMillis = 15_000
             requestTimeoutMillis = 120_000
             socketTimeoutMillis = 120_000
+        }
+    }
+
+    /**
+     * Fetches installed models from Ollama daemon via /api/tags
+     */
+    suspend fun fetchInstalledModels(hostIp: String, port: Int = 8765): Result<List<String>> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/tags"
+            val response: String = client.get(url).body()
+            val parsed = jsonParser.decodeFromString<OllamaTagsResponse>(response)
+            parsed.models.map { it.name }.filter { it.isNotBlank() }
         }
     }
 

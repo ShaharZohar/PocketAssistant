@@ -34,19 +34,19 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/health':
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self._send_cors_headers()
-            self.end_headers()
-            
-            # Check Claude & Ollama status
             claude_installed = shutil.which('claude') is not None
             response = {
                 'status': 'online',
                 'claude_available': claude_installed,
                 'default_workspace': os.getcwd()
             }
-            self.wfile.write(json.dumps(response).encode('utf-8'))
+            body = json.dumps(response).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path.startswith('/api/tags') or self.path.startswith('/api/version'):
             # Proxy GET to local Ollama daemon
             import urllib.request
@@ -56,18 +56,29 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             )
             try:
                 with urllib.request.urlopen(req, timeout=10) as resp:
+                    resp_data = resp.read()
                     self.send_response(resp.status)
                     self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(resp_data)))
                     self._send_cors_headers()
                     self.end_headers()
-                    self.wfile.write(resp.read())
+                    self.wfile.write(resp_data)
             except Exception as e:
-                self.send_error(500, f"Ollama proxy error: {e}")
+                err_body = f'{{"error": "Ollama proxy error: {e}"}}'.encode('utf-8')
+                self.send_response(500)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(err_body)))
+                self._send_cors_headers()
+                self.end_headers()
+                self.wfile.write(err_body)
         else:
+            not_found = b'{"error": "Not Found"}'
             self.send_response(404)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(not_found)))
             self._send_cors_headers()
             self.end_headers()
-            self.wfile.write(b'{"error": "Not Found"}')
+            self.wfile.write(not_found)
 
     def do_POST(self):
         if self.path.startswith('/api/chat') or self.path.startswith('/api/generate'):

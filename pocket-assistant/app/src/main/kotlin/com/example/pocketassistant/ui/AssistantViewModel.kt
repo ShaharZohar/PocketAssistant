@@ -23,9 +23,8 @@ enum class AssistantMode {
 }
 
 enum class AvatarEngineMode {
-    AUTO,        // Both: Smart intent auto-router (Default)
-    OLLAMA_ONLY, // Force Ollama
-    CLAUDE_ONLY  // Force Claude Code
+    OLLAMA_ONLY, // Direct Ollama
+    CLAUDE_ONLY  // Direct Claude Code
 }
 
 enum class AvatarVisualState {
@@ -49,6 +48,15 @@ data class SystemAlert(
     val message: String
 )
 
+data class ServiceHealth(
+    val isChecking: Boolean = false,
+    val ollamaOnline: Boolean = false,
+    val ollamaDetails: String = "Tap to test",
+    val claudeOnline: Boolean = false,
+    val claudeDetails: String = "Tap to test",
+    val lastCheckedTime: String = ""
+)
+
 data class DisplayMessage(
     val sender: String,
     val content: String,
@@ -60,8 +68,14 @@ class AssistantViewModel(
     private val claudeService: ClaudeRelayService = ClaudeRelayService()
 ) : ViewModel() {
 
-    // Default to the user's Tailscale IP
-    private val _hostIp = MutableStateFlow("100.99.93.43")
+    // Default to Emulator host (10.0.2.2) if on emulator, or Tailscale IP (100.99.93.43) if on physical device
+    private val _hostIp = MutableStateFlow(
+        if (android.os.Build.FINGERPRINT.contains("generic") ||
+            android.os.Build.MODEL.contains("sdk") ||
+            android.os.Build.HARDWARE.contains("ranchu") ||
+            android.os.Build.HARDWARE.contains("goldfish")
+        ) "10.0.2.2" else "100.99.93.43"
+    )
     val hostIp: StateFlow<String> = _hostIp.asStateFlow()
 
     private val _mode = MutableStateFlow(AssistantMode.OLLAMA_CHAT)
@@ -76,6 +90,20 @@ class AssistantViewModel(
     private val _thinkingStatus = MutableStateFlow("")
     val thinkingStatus: StateFlow<String> = _thinkingStatus.asStateFlow()
 
+    // Ollama Model Selection & Sync
+    private val _selectedOllamaModel = MutableStateFlow("qwen2.5:7b")
+    val selectedOllamaModel: StateFlow<String> = _selectedOllamaModel.asStateFlow()
+
+    private val _availableOllamaModels = MutableStateFlow<List<String>>(listOf("qwen2.5:7b", "gemma4:31b"))
+    val availableOllamaModels: StateFlow<List<String>> = _availableOllamaModels.asStateFlow()
+
+    private val _isSyncingModels = MutableStateFlow(false)
+    val isSyncingModels: StateFlow<Boolean> = _isSyncingModels.asStateFlow()
+
+    // Service Health State
+    private val _serviceHealth = MutableStateFlow(ServiceHealth())
+    val serviceHealth: StateFlow<ServiceHealth> = _serviceHealth.asStateFlow()
+
     // Avatar state
     private val _avatarVisualState = MutableStateFlow(AvatarVisualState.IDLE)
     val avatarVisualState: StateFlow<AvatarVisualState> = _avatarVisualState.asStateFlow()
@@ -89,8 +117,8 @@ class AssistantViewModel(
     private val _activeAgentTag = MutableStateFlow("Ollama")
     val activeAgentTag: StateFlow<String> = _activeAgentTag.asStateFlow()
 
-    // Avatar Engine Selection: Default is AUTO (Both engines)
-    private val _avatarEngineMode = MutableStateFlow(AvatarEngineMode.AUTO)
+    // Avatar Engine Selection: Direct toggle between Ollama and Claude Code
+    private val _avatarEngineMode = MutableStateFlow(AvatarEngineMode.OLLAMA_ONLY)
     val avatarEngineMode: StateFlow<AvatarEngineMode> = _avatarEngineMode.asStateFlow()
 
     // Collapsible System Alerts / Error list
@@ -100,8 +128,102 @@ class AssistantViewModel(
     private val chatHistory = mutableListOf<ChatMessage>()
     private var currentExecutionJob: Job? = null
 
+    init {
+        syncOllamaModels()
+        checkServicesStatus()
+    }
+
     fun setHostIp(ip: String) {
         _hostIp.value = ip
+        syncOllamaModels()
+        checkServicesStatus()
+    }
+
+    fun setOllamaModel(model: String) {
+        _selectedOllamaModel.value = model
+    }
+
+    fun syncOllamaModels() {
+        viewModelScope.launch {
+            _isSyncingModels.value = true
+            ollamaService.fetchInstalledModels(_hostIp.value)
+                .onSuccess { models ->
+                    if (models.isNotEmpty()) {
+                        _availableOllamaModels.value = models
+                        if (!_availableOllamaModels.value.contains(_selectedOllamaModel.value)) {
+                            _selectedOllamaModel.value = models.first()
+                        }
+                    }
+                }
+                .onFailure { e ->
+                    addAlert("Ollama", "Model sync failed: ${e.message}")
+                }
+            _isSyncingModels.value = false
+        }
+    }
+
+    fun checkServicesStatus() {
+        viewModelScope.launch {
+            _serviceHealth.value = _serviceHealth.value.copy(isChecking = true)
+            val timestamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+
+            var workingIp = _hostIp.value
+            var ollamaRes = ollamaService.fetchInstalledModels(workingIp)
+            var claudeRes = claudeService.checkHealth(workingIp)
+
+            // Auto-detect reachable IP across Tailscale, Wi-Fi LAN, Emulator, or USB
+            if (ollamaRes.isFailure && claudeRes.isFailure) {
+                val candidates = listOf("100.99.93.43", "10.218.75.9", "10.0.2.2", "127.0.0.1").filter { it != workingIp }
+                for (candidate in candidates) {
+                    val testClaude = claudeService.checkHealth(candidate)
+                    if (testClaude.isSuccess) {
+                        workingIp = candidate
+                        _hostIp.value = candidate
+                        claudeRes = testClaude
+                        ollamaRes = ollamaService.fetchInstalledModels(candidate)
+                        break
+                    }
+                }
+            }
+
+            val ollamaOnline = ollamaRes.isSuccess
+            val ollamaDetails = ollamaRes.fold(
+                onSuccess = { models ->
+                    if (models.isNotEmpty()) {
+                        _availableOllamaModels.value = models
+                        "Online • ${models.size} models loaded (${models.take(3).joinToString(", ")}${if (models.size > 3) "..." else ""})"
+                    } else {
+                        "Online • 0 models found"
+                    }
+                },
+                onFailure = { e -> "Offline • ${e.message?.take(60)}" }
+            )
+
+            val claudeOnline = claudeRes.isSuccess && (claudeRes.getOrNull()?.claude_available == true || claudeRes.getOrNull()?.status == "online")
+            val claudeDetails = claudeRes.fold(
+                onSuccess = { res ->
+                    val cliStatus = if (res.claude_available) "Claude CLI ready" else "Relay daemon active"
+                    "Online • $cliStatus"
+                },
+                onFailure = { e -> "Offline • ${e.message?.take(60)}" }
+            )
+
+            _serviceHealth.value = ServiceHealth(
+                isChecking = false,
+                ollamaOnline = ollamaOnline,
+                ollamaDetails = ollamaDetails,
+                claudeOnline = claudeOnline,
+                claudeDetails = claudeDetails,
+                lastCheckedTime = timestamp
+            )
+        }
+    }
+
+    fun clearChat(voiceManager: VoiceManager? = null) {
+        cancelCurrentTask(voiceManager)
+        chatHistory.clear()
+        _messages.value = emptyList()
+        _avatarLastSpoken.value = "Chat session cleared. Ready for a new conversation!"
     }
 
     fun setMode(newMode: AssistantMode) {
@@ -110,6 +232,7 @@ class AssistantViewModel(
 
     fun setAvatarEngineMode(engineMode: AvatarEngineMode) {
         _avatarEngineMode.value = engineMode
+        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Ollama"
     }
 
     fun clearAlerts() {
@@ -188,7 +311,6 @@ class AssistantViewModel(
 
         val targetMode = if (isAvatarMode) {
             when (_avatarEngineMode.value) {
-                AvatarEngineMode.AUTO -> classifyIntent(prompt)
                 AvatarEngineMode.OLLAMA_ONLY -> AssistantMode.OLLAMA_CHAT
                 AvatarEngineMode.CLAUDE_ONLY -> AssistantMode.CLAUDE_CODE
             }
@@ -202,7 +324,7 @@ class AssistantViewModel(
         _activeAgentTag.value = agentLabel
         _messages.value = _messages.value + DisplayMessage("You", prompt)
         _isProcessing.value = true
-        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Ollama is thinking..."
+        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Ollama (${_selectedOllamaModel.value}) is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
         _avatarEmotion.value = if (prompt.contains("?")) AvatarEmotion.CURIOUS else AvatarEmotion.NEUTRAL
 
@@ -234,6 +356,7 @@ class AssistantViewModel(
         try {
             ollamaService.streamChat(
                 hostIp = _hostIp.value,
+                model = _selectedOllamaModel.value,
                 history = currentHistory
             ).collect { token ->
                 assistantReply += token

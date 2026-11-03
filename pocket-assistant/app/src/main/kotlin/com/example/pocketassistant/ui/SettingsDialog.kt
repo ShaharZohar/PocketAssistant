@@ -54,11 +54,29 @@ fun AppSettingsDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Tailscale IP: 100.99.93.43\nLAN Wi-Fi IP: 10.218.75.9",
+                    "Tailscale IP: 100.99.93.43\nLAN Wi-Fi IP: 10.218.75.9\nEmulator Host: 10.0.2.2",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SuggestionChip(
+                        onClick = { tempIp = "100.99.93.43" },
+                        label = { Text("Tailscale", fontSize = 11.sp) }
+                    )
+                    SuggestionChip(
+                        onClick = { tempIp = "10.218.75.9" },
+                        label = { Text("Wi-Fi LAN", fontSize = 11.sp) }
+                    )
+                    SuggestionChip(
+                        onClick = { tempIp = "10.0.2.2" },
+                        label = { Text("Emulator", fontSize = 11.sp) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = tempIp,
                     onValueChange = { tempIp = it },

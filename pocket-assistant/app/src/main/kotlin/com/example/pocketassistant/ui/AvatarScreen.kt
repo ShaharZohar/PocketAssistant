@@ -69,9 +69,11 @@ fun AvatarScreen(
     val engineMode by viewModel.avatarEngineMode.collectAsState()
     val alerts by viewModel.systemAlerts.collectAsState()
     val avatarEmotion by viewModel.avatarEmotion.collectAsState()
+    val serviceHealth by viewModel.serviceHealth.collectAsState()
 
     var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showHealthDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -118,7 +120,8 @@ fun AvatarScreen(
                     )
                 )
             )
-            .padding(16.dp)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Column(
             modifier = Modifier
@@ -138,7 +141,8 @@ fun AvatarScreen(
                 Surface(
                     color = Color(0x33FFFFFF),
                     shape = RoundedCornerShape(20.dp),
-                    tonalElevation = 2.dp
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.clickable { showHealthDialog = true }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -152,14 +156,12 @@ fun AvatarScreen(
                                     when (engineMode) {
                                         AvatarEngineMode.CLAUDE_ONLY -> Color(0xFF00FF7F)
                                         AvatarEngineMode.OLLAMA_ONLY -> Color(0xFF7C4DFF)
-                                        AvatarEngineMode.AUTO -> if (activeAgent == "Claude") Color(0xFF00FF7F) else Color(0xFF00E5FF)
                                     }
                                 )
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isProcessing) "⚡ Routing: $activeAgent" else when (engineMode) {
-                                AvatarEngineMode.AUTO -> "✨ Auto-Brain (Ollama & Claude)"
+                            text = if (isProcessing) "⚡ Executing: $activeAgent" else when (engineMode) {
                                 AvatarEngineMode.OLLAMA_ONLY -> "💬 Ollama Mode"
                                 AvatarEngineMode.CLAUDE_ONLY -> "⚡ Claude Code Mode"
                             },
@@ -171,6 +173,20 @@ fun AvatarScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // One-Click Status Button
+                    IconButton(
+                        onClick = {
+                            viewModel.checkServicesStatus()
+                            showHealthDialog = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Check Services Status",
+                            tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
+                        )
+                    }
+
                     IconButton(
                         onClick = {
                             continuousMode = !continuousMode
@@ -195,7 +211,7 @@ fun AvatarScreen(
                 }
             }
 
-            // ENGINE SELECTOR: Default is Auto (Both engines), user can select Claude or Ollama
+            // ENGINE SELECTOR: Direct Toggle between Ollama and Claude Code
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -211,31 +227,21 @@ fun AvatarScreen(
                         modifier = Modifier.padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Option 1: Auto (Both) - DEFAULT
-                        EngineChip(
-                            label = "✨ Auto (Both)",
-                            isSelected = engineMode == AvatarEngineMode.AUTO,
-                            activeColor = Color(0xFF7C4DFF),
-                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.AUTO) }
-                        )
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        // Option 2: Ollama Only
+                        // Option 1: Ollama
                         EngineChip(
                             label = "💬 Ollama",
                             isSelected = engineMode == AvatarEngineMode.OLLAMA_ONLY,
-                            activeColor = Color(0xFF3D5AFE),
+                            activeColor = Color(0xFF7C4DFF),
                             onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.OLLAMA_ONLY) }
                         )
 
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
 
-                        // Option 3: Claude Code Only
+                        // Option 2: Claude Code
                         EngineChip(
                             label = "⚡ Claude Code",
                             isSelected = engineMode == AvatarEngineMode.CLAUDE_ONLY,
-                            activeColor = Color(0xFF00C853),
+                            activeColor = Color(0xFF00E5FF),
                             onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.CLAUDE_ONLY) }
                         )
                     }
@@ -340,7 +346,7 @@ fun AvatarScreen(
                 FuturisticAvatarOrb(
                     state = effectiveState,
                     emotion = avatarEmotion,
-                    isClaude = activeAgent == "Claude",
+                    isClaude = engineMode == AvatarEngineMode.CLAUDE_ONLY || activeAgent == "Claude",
                     rmsLevel = rmsLevel
                 )
             }
@@ -490,6 +496,15 @@ fun AvatarScreen(
             onSaveIp = { viewModel.setHostIp(it) }
         )
     }
+
+    if (showHealthDialog) {
+        ServiceHealthDialog(
+            health = serviceHealth,
+            hostIp = hostIp,
+            onDismiss = { showHealthDialog = false },
+            onRefresh = { viewModel.checkServicesStatus() }
+        )
+    }
 }
 
 @Composable
@@ -620,7 +635,8 @@ fun FuturisticAvatarOrb(
     val targetPrimaryColor = when {
         isClaude -> when (state) {
             AvatarVisualState.THINKING, AvatarVisualState.SPEAKING -> Color(0xFF00FF7F) // Emerald terminal
-            else -> Color(0xFF3D5AFE) // Sleek Indigo
+            AvatarVisualState.LISTENING -> Color(0xFFFF5252) // Neon Red / Coral
+            else -> Color(0xFF00E5FF) // Electric Cyan developer theme
         }
         state == AvatarVisualState.LISTENING -> Color(0xFFFF5252) // Neon Red / Coral
         state == AvatarVisualState.THINKING -> Color(0xFF00E5FF)  // Electric Cyan
@@ -634,7 +650,7 @@ fun FuturisticAvatarOrb(
             AvatarEmotion.HAPPY -> Color(0xFF8E24AA)   // Cheerful Violet
             AvatarEmotion.ANGRY -> Color(0xFFD32F2F)   // Stern Crimson
             AvatarEmotion.CURIOUS -> Color(0xFF5C6BC0) // Inquisitive Indigo
-            AvatarEmotion.NEUTRAL -> Color(0xFF7C4DFF) // Tech Violet
+            else -> Color(0xFF7C4DFF) // Tech Violet
         }
     }
 
@@ -647,7 +663,7 @@ fun FuturisticAvatarOrb(
     // Eye scale adjustment per state & emotion (focused, squinted, alert)
     val targetEyeScaleY by animateFloatAsState(
         targetValue = when {
-            isClaude -> 1.0f
+            isClaude -> if (state == AvatarVisualState.THINKING) 0.90f else 1.0f
             emotion == AvatarEmotion.ANGRY -> 0.72f // Focused, narrowed eyes
             state == AvatarVisualState.LISTENING -> 1.15f // Alert, attentive eyes
             state == AvatarVisualState.THINKING -> 0.88f
@@ -661,8 +677,8 @@ fun FuturisticAvatarOrb(
         label = "eyeScaleY"
     )
 
-    // Natural eye blink scale calculation (smooth 200ms blink)
-    val blinkFactor = if (blinkProgress > 0.93f && !isClaude) {
+    // Natural eye blink scale calculation (smooth 200ms blink for both modes)
+    val blinkFactor = if (blinkProgress > 0.93f) {
         val t = (blinkProgress - 0.93f) / 0.07f
         val blinkDip = sin(t * Math.PI.toFloat())
         (1.0f - blinkDip * 0.94f).coerceIn(0.06f, 1.0f)
@@ -779,31 +795,14 @@ fun FuturisticAvatarOrb(
             style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // CLAUDE CODE MODE: Minimalist, lightweight developer terminal visor
+        // Claude Code Mode subtle forehead status node (keeps the full face intact!)
         if (isClaude) {
-            val beamHalfW = coreRadius * 0.45f
-            // Central terminal horizon beam
-            drawLine(
-                color = animatedColor.copy(alpha = 0.85f),
-                start = Offset(center.x - beamHalfW, center.y),
-                end = Offset(center.x + beamHalfW, center.y),
-                strokeWidth = 2.5.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            // Center glowing terminal status node
-            val pulseRadius = 5.dp.toPx() * (if (state == AvatarVisualState.THINKING || state == AvatarVisualState.SPEAKING) breathingPulse else 1f)
-            drawCircle(
-                color = Color.White,
-                radius = pulseRadius,
-                center = center
-            )
+            val nodeY = center.y - coreRadius * 0.55f
             drawCircle(
                 color = animatedColor,
-                radius = pulseRadius * 1.8f,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx())
+                radius = 3.dp.toPx(),
+                center = Offset(center.x, nodeY)
             )
-            return@Canvas
         }
 
         // 5. Thinking Scanner Sweep Ring (Thinking state only)
@@ -1030,43 +1029,62 @@ fun FuturisticAvatarOrb(
 
         when (state) {
             AvatarVisualState.SPEAKING -> {
-                // ACTIVE TALKING MOUTH ANIMATION (Smooth syllable phoneme articulation)
-                val speechMouthOpen = (speechCycle * 0.65f + speechHarmonic * 0.35f).coerceIn(0.12f, 1.0f)
-                val mouthW = coreRadius * (0.32f + speechMouthOpen * 0.16f)
-                val mouthH = coreRadius * (0.09f + speechMouthOpen * 0.30f)
-                val corner = mouthH / 2f
-
-                // Clean dark mouth cavity
-                drawRoundRect(
-                    color = Color(0xFF140A26),
-                    topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
-                    size = Size(mouthW, mouthH),
-                    cornerRadius = CornerRadius(corner, corner)
-                )
-
-                // Glowing neon mouth rim
-                drawRoundRect(
-                    color = animatedColor,
-                    topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
-                    size = Size(mouthW, mouthH),
-                    cornerRadius = CornerRadius(corner, corner),
-                    style = Stroke(width = 2.5.dp.toPx())
-                )
-
-                // Clean soft inner tongue/accent curve at bottom (no white lines/stripes)
-                val tongueW = mouthW * 0.65f
-                val tongueH = mouthH * 0.45f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            animatedColor.copy(alpha = 0.25f),
-                            animatedColor.copy(alpha = 0.65f)
+                if (isClaude) {
+                    // For Claude Code: Calm, steady cyber smile without heavy mouth motions
+                    val halfW = coreRadius * 0.18f
+                    val claudeSmile = Path().apply {
+                        moveTo(mouthX - halfW, mouthY - 1.dp.toPx())
+                        quadraticTo(
+                            mouthX,
+                            mouthY + coreRadius * 0.05f,
+                            mouthX + halfW,
+                            mouthY - 1.dp.toPx()
                         )
-                    ),
-                    topLeft = Offset(mouthX - tongueW / 2f, mouthY + mouthH / 2f - tongueH),
-                    size = Size(tongueW, tongueH),
-                    cornerRadius = CornerRadius(tongueW / 2f, tongueH)
-                )
+                    }
+                    drawPath(
+                        path = claudeSmile,
+                        color = animatedColor,
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                } else {
+                    // ACTIVE TALKING MOUTH ANIMATION for Ollama (Smooth syllable phoneme articulation)
+                    val speechMouthOpen = (speechCycle * 0.65f + speechHarmonic * 0.35f).coerceIn(0.12f, 1.0f)
+                    val mouthW = coreRadius * (0.32f + speechMouthOpen * 0.16f)
+                    val mouthH = coreRadius * (0.09f + speechMouthOpen * 0.30f)
+                    val corner = mouthH / 2f
+
+                    // Clean dark mouth cavity
+                    drawRoundRect(
+                        color = Color(0xFF140A26),
+                        topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
+                        size = Size(mouthW, mouthH),
+                        cornerRadius = CornerRadius(corner, corner)
+                    )
+
+                    // Glowing neon mouth rim
+                    drawRoundRect(
+                        color = animatedColor,
+                        topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
+                        size = Size(mouthW, mouthH),
+                        cornerRadius = CornerRadius(corner, corner),
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+
+                    // Clean soft inner tongue/accent curve at bottom (no white lines/stripes)
+                    val tongueW = mouthW * 0.65f
+                    val tongueH = mouthH * 0.45f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                animatedColor.copy(alpha = 0.25f),
+                                animatedColor.copy(alpha = 0.65f)
+                            )
+                        ),
+                        topLeft = Offset(mouthX - tongueW / 2f, mouthY + mouthH / 2f - tongueH),
+                        size = Size(tongueW, tongueH),
+                        cornerRadius = CornerRadius(tongueW / 2f, tongueH)
+                    )
+                }
             }
 
             AvatarVisualState.LISTENING -> {

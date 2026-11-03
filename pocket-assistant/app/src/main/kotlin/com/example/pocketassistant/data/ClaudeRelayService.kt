@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -21,6 +22,13 @@ import kotlinx.serialization.json.Json
 data class ClaudeTaskRequest(
     val prompt: String,
     val workspace: String? = null
+)
+
+@Serializable
+data class ClaudeHealthResponse(
+    val status: String = "unknown",
+    val claude_available: Boolean = false,
+    val default_workspace: String? = null
 )
 
 @Serializable
@@ -50,9 +58,20 @@ class ClaudeRelayService {
             json(jsonParser)
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 30_000
+            connectTimeoutMillis = 15_000
             requestTimeoutMillis = 300_000 // 5 minutes for agentic coding tasks
             socketTimeoutMillis = 300_000
+        }
+    }
+
+    /**
+     * Checks health and Claude CLI availability on the Mac host relay daemon.
+     */
+    suspend fun checkHealth(hostIp: String, port: Int = 8765): Result<ClaudeHealthResponse> {
+        return runCatching {
+            val url = "http://$hostIp:$port/health"
+            val response: String = client.get(url).body()
+            jsonParser.decodeFromString<ClaudeHealthResponse>(response)
         }
     }
 
