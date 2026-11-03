@@ -8,15 +8,20 @@ and stream real-time terminal stdout back to the mobile device.
 import os
 import sys
 import json
+import time
 import shutil
+import socket
+import threading
 import subprocess
-import socketserver
 import http.server
+from http.server import ThreadingHTTPServer
 
 PORT = 8765
 HOST = '0.0.0.0'  # Bind to all interfaces for LAN access from Android device
 
 class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def _send_cors_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -127,11 +132,24 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
 
+            client_disconnected = threading.Event()
+
+            def send_sse(payload_str):
+                if client_disconnected.is_set():
+                    return False
+                try:
+                    self.wfile.write(f"data: {payload_str}\n\n".encode('utf-8'))
+                    self.wfile.flush()
+                    return True
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    client_disconnected.set()
+                    return False
+
             try:
                 # Send start event
                 start_evt = json.dumps({'type': 'start', 'command': ' '.join(cmd), 'workspace': workspace})
-                self.wfile.write(f"data: {start_evt}\n\n".encode('utf-8'))
-                self.wfile.flush()
+                if not send_sse(start_evt):
+                    return
 
                 process = subprocess.Popen(
                     cmd,
@@ -143,24 +161,53 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     bufsize=1
                 )
 
+                # Active SSE Heartbeat thread - sends ping every 2 seconds to prevent mobile/Tailscale NAT timeout
+                def heartbeat_loop():
+                    elapsed = 0
+                    while not client_disconnected.is_set() and process.poll() is None:
+                        time.sleep(2)
+                        elapsed += 2
+                        if process.poll() is not None or client_disconnected.is_set():
+                            break
+                        hb = json.dumps({'type': 'heartbeat', 'elapsed_seconds': elapsed})
+                        if not send_sse(hb):
+                            try:
+                                process.terminate()
+                            except Exception:
+                                pass
+                            break
+
+                hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
+                hb_thread.start()
+
                 for line in iter(process.stdout.readline, ''):
+                    if client_disconnected.is_set():
+                        try:
+                            process.terminate()
+                        except Exception:
+                            pass
+                        break
                     if not line:
                         break
                     chunk = json.dumps({'type': 'stdout', 'text': line})
-                    self.wfile.write(f"data: {chunk}\n\n".encode('utf-8'))
-                    self.wfile.flush()
+                    if not send_sse(chunk):
+                        try:
+                            process.terminate()
+                        except Exception:
+                            pass
+                        break
 
                 process.wait()
 
                 # Send completion event
-                done_evt = json.dumps({'type': 'done', 'exit_code': process.returncode})
-                self.wfile.write(f"data: {done_evt}\n\n".encode('utf-8'))
-                self.wfile.flush()
+                if not client_disconnected.is_set():
+                    done_evt = json.dumps({'type': 'done', 'exit_code': process.returncode})
+                    send_sse(done_evt)
 
             except Exception as err:
-                err_evt = json.dumps({'type': 'error', 'message': str(err)})
-                self.wfile.write(f"data: {err_evt}\n\n".encode('utf-8'))
-                self.wfile.flush()
+                if not client_disconnected.is_set():
+                    err_evt = json.dumps({'type': 'error', 'message': str(err)})
+                    send_sse(err_evt)
         else:
             self.send_response(404)
             self._send_cors_headers()
@@ -187,18 +234,23 @@ def get_tailscale_ip():
     return None
 
 def run_server():
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer((HOST, PORT), ClaudeRelayHandler) as httpd:
-        ts_ip = get_tailscale_ip()
-        print(f"🚀 Claude Relay Server active on port {PORT}")
-        if ts_ip:
-            print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT} (Enter this in your Android App!)")
-        else:
-            print(f"👉 Connect via Mac's LAN IP (e.g. http://192.168.x.x:{PORT}) or Tailscale IP")
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            print("\nShutting down server.")
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((HOST, PORT), ClaudeRelayHandler)
+    server.daemon_threads = True
+    try:
+        server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except Exception:
+        pass
+    ts_ip = get_tailscale_ip()
+    print(f"🚀 Claude Relay Server (Multi-threaded & SSE Heartbeat) active on port {PORT}")
+    if ts_ip:
+        print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT} (Enter this in your Android App!)")
+    else:
+        print(f"👉 Connect via Mac's LAN IP (e.g. http://192.168.x.x:{PORT}) or Tailscale IP")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down server.")
 
 if __name__ == '__main__':
     run_server()

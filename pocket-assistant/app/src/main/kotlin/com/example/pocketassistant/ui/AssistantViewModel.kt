@@ -201,6 +201,10 @@ class AssistantViewModel(
             ).collect { event ->
                 when (event.type) {
                     "start" -> terminalLogs += "Executing: ${event.command}\n"
+                    "heartbeat" -> {
+                        val secs = event.elapsed_seconds ?: 0
+                        _thinkingStatus.value = "⚡ Claude reasoning with local LLM (${secs}s)..."
+                    }
                     "stdout" -> {
                         terminalLogs += event.text ?: ""
                         _avatarVisualState.value = AvatarVisualState.SPEAKING
@@ -226,10 +230,16 @@ class AssistantViewModel(
             voiceManager?.flushRemainingSpeech()
         } catch (e: Exception) {
             val updatedList = _messages.value.toMutableList()
-            val msg = if (e.message?.contains("timeout", ignoreCase = true) == true) {
-                "⚠️ Timeout connecting to ${_hostIp.value}:8765\n• If using Tailscale: Toggle Tailscale ON.\n• If on same Wi-Fi: Tap Settings ⚙️ and use 10.218.75.9"
-            } else {
-                "Relay Error: ${e.message}\nCheck host IP in Settings ⚙️"
+            val isAbort = e.message?.contains("abort", ignoreCase = true) == true ||
+                e.message?.contains("reset", ignoreCase = true) == true ||
+                e.message?.contains("broken pipe", ignoreCase = true) == true
+            val msg = when {
+                e.message?.contains("timeout", ignoreCase = true) == true ->
+                    "⚠️ Connection timeout reaching ${_hostIp.value}:8765\n• If using Tailscale: Toggle Tailscale ON.\n• If on same Wi-Fi: Tap Settings ⚙️ and use 10.218.75.9"
+                isAbort ->
+                    "⚠️ Connection dropped by mobile network/Tailscale.\n• Keep Tailscale active on phone.\n• Or use LAN IP 10.218.75.9 in Settings ⚙️ if on local Wi-Fi."
+                else ->
+                    "Relay Error: ${e.message}\nCheck host IP in Settings ⚙️"
             }
             updatedList[messageIndex] = DisplayMessage("Claude", msg, isTerminal = true)
             _messages.value = updatedList

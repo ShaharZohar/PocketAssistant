@@ -25,11 +25,12 @@ data class ClaudeTaskRequest(
 
 @Serializable
 data class ClaudeEventChunk(
-    val type: String, // "start", "stdout", "done", "error"
+    val type: String, // "start", "stdout", "done", "error", "heartbeat"
     val text: String? = null,
     val command: String? = null,
     val exit_code: Int? = null,
-    val message: String? = null
+    val message: String? = null,
+    val elapsed_seconds: Int? = null
 )
 
 class ClaudeRelayService {
@@ -40,6 +41,11 @@ class ClaudeRelayService {
     }
 
     private val client = HttpClient(OkHttp) {
+        engine {
+            config {
+                retryOnConnectionFailure(true)
+            }
+        }
         install(ContentNegotiation) {
             json(jsonParser)
         }
