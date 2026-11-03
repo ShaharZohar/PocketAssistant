@@ -1,10 +1,11 @@
 ---
-description: Enforces hybrid collaboration between Antigravity, Claude Code, and Local Ollama Models.
+description: Enforces Ollama-First coding with Gemini Code Review and Refinement.
 always_on: true
 ---
 
-# Hybrid Multi-Agent Rule
+# Ollama-First with Gemini Reviewer Rule
 
-- When implementing new utility functions, algorithms, or unit tests, delegate generation to the local Ollama MCP server using `qwen2.5:7b` (fast subtask tier).
-- Before refactoring files, verify git cleanliness to avoid conflicting with Claude Code sessions in progress.
-- Maintain consistency between `CLAUDE.md`, `GEMINI.md`, and `AGENTS.md`.
+1. Whenever creating new code or resolving issues, delegate initial draft creation to local Ollama models (`qwen2.5:7b` / `gemma4:31b`) via the Ollama MCP server.
+2. Gemini acts as Code Reviewer: inspect the local model's output for logic bugs, typing issues, and edge cases.
+3. If defects or quality improvements are identified, feed the review critique back into the Ollama conversation turn to refine the implementation before writing files.
+4. Support asynchronous handoffs via `REVIEW_STAGING.md`.

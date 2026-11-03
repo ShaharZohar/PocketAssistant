@@ -1,9 +1,10 @@
 {
   "name": "tri-brain-hybrid-workspace",
   "version": "1.0.0",
-  "description": "Unified multi-agent development environment integrating Antigravity (Gemini), Claude Code, and Local Ollama Models",
+  "description": "Unified multi-agent development environment: Local Ollama Model (Coder) + Gemini (Reviewer) + Claude Code",
   "scripts": {
     "check": "bash scripts/check-environment.sh",
+    "review:start": "python3 scripts/review_loop.py",
     "claude:hybrid": "claude",
     "claude:local": "bash scripts/run-claude-ollama.sh",
     "ollama:models": "ollama list",
@@ -11,9 +12,10 @@
   },
   "keywords": [
     "antigravity",
+    "gemini",
     "claude-code",
     "ollama",
-    "multi-agent",
+    "actor-critic",
     "mcp"
   ],
   "author": "",

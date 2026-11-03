@@ -95,3 +95,4 @@ bash scripts/run-claude-ollama.sh qwen2.5:7b
 - `scripts/run-claude-ollama.sh` — Claude Code launcher supporting hybrid and 100% local modes.
 - `scripts/delegate-ollama.py` — Standalone zero-dependency Python CLI to query local Ollama models.
 - `package.json` — Convenience scripts for package management and testing.
+
