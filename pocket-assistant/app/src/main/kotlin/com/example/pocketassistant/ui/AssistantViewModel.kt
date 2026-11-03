@@ -136,6 +136,7 @@ class AssistantViewModel(
         currentExecutionJob?.cancel()
         currentExecutionJob = null
         voiceManager?.stopSpeaking()
+        voiceManager?.stopListening()
         _isProcessing.value = false
         _thinkingStatus.value = ""
         _avatarVisualState.value = AvatarVisualState.IDLE

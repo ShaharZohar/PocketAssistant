@@ -1,5 +1,6 @@
 package com.example.pocketassistant.voice
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -69,11 +70,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val _useGoogleTts = MutableStateFlow(prefs.getBoolean("use_google_tts", true))
     val useGoogleTts: StateFlow<Boolean> = _useGoogleTts.asStateFlow()
 
-    // Multi-chunk Continuous Speech Session (Never cuts user off mid-sentence)
-    private var isSessionActive = false
-    private var silenceTimerJob: Job? = null
-    private val speechAccumulator = StringBuilder()
-    private var interimSpeech = ""
+    private var inactivityTimerJob: Job? = null
 
     var onSpeechFinishedListener: ((String) -> Unit)? = null
     var onSpeechCompletedListener: (() -> Unit)? = null
@@ -277,130 +274,122 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private fun initSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return
 
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    if (isSessionActive) {
-                        _isListening.value = true
-                    }
-                }
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
 
-                override fun onBeginningOfSpeech() {
-                    stopSpeaking()
-                    silenceTimerJob?.cancel()
-                }
+        val googleComponent = ComponentName.unflattenFromString(
+            "com.google.android.googlequicksearchbox/com.google.android.voicesearch.serviceapi.GoogleRecognitionService"
+        )
 
-                override fun onRmsChanged(rmsdB: Float) {
-                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                    _normalizedRms.value = normalized
-                    if (normalized > 0.2f) {
-                        resetSilenceTimer()
-                    }
-                }
-
-                override fun onBufferReceived(buffer: ByteArray?) {}
-
-                override fun onEndOfSpeech() {
-                    // Audio chunk ended - DO NOT cancel session!
-                    // Keep listening active and allow continuous talk across pauses
-                    _normalizedRms.value = 0f
-                    resetSilenceTimer()
-                }
-
-                override fun onError(error: Int) {
-                    _normalizedRms.value = 0f
-                    if (isSessionActive) {
-                        if (speechAccumulator.isNotEmpty()) {
-                            resetSilenceTimer()
-                        }
-                        // Immediately re-launch the recognizer so pauses don't cut off user!
-                        scope.launch {
-                            delay(150)
-                            if (isSessionActive && !_isSpeaking.value) {
-                                launchRecognizerCycle()
-                            }
-                        }
-                    } else {
-                        _isListening.value = false
-                    }
-                }
-
-                override fun onResults(results: Bundle?) {
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val finalChunk = matches?.firstOrNull()?.trim() ?: ""
-                    if (finalChunk.isNotBlank()) {
-                        if (speechAccumulator.isNotEmpty()) {
-                            speechAccumulator.append(" ")
-                        }
-                        speechAccumulator.append(finalChunk)
-                        interimSpeech = ""
-                        updateFullSpokenText()
-                    }
-
-                    resetSilenceTimer()
-
-                    // Immediately restart recognizer loop while session is active
-                    if (isSessionActive) {
-                        scope.launch {
-                            delay(100)
-                            if (isSessionActive && !_isSpeaking.value) {
-                                launchRecognizerCycle()
-                            }
-                        }
-                    }
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val partial = matches?.firstOrNull()?.trim() ?: ""
-                    if (partial.isNotBlank()) {
-                        interimSpeech = partial
-                        updateFullSpokenText()
-                        resetSilenceTimer()
-                    }
-                }
-
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+        speechRecognizer = try {
+            if (googleComponent != null && isPackageInstalled("com.google.android.googlequicksearchbox")) {
+                SpeechRecognizer.createSpeechRecognizer(context, googleComponent)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
+        } catch (_: Exception) {
+            SpeechRecognizer.createSpeechRecognizer(context)
         }
+
+        speechRecognizer?.setRecognitionListener(createRecognitionListener())
     }
 
-    private fun updateFullSpokenText() {
-        val full = if (interimSpeech.isNotBlank()) {
-            if (speechAccumulator.isNotEmpty()) "${speechAccumulator} $interimSpeech" else interimSpeech
-        } else {
-            speechAccumulator.toString()
+    private fun createRecognitionListener() = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            _isListening.value = true
         }
-        _spokenText.value = full.trim()
+
+        override fun onBeginningOfSpeech() {
+            stopSpeaking()
+            inactivityTimerJob?.cancel()
+        }
+
+        override fun onRmsChanged(rmsdB: Float) {
+            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            _normalizedRms.value = normalized
+            if (normalized > 0.25f) {
+                inactivityTimerJob?.cancel()
+            }
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {
+            // Keep listening state active while Android processes the speech audio
+            _normalizedRms.value = 0f
+        }
+
+        override fun onError(error: Int) {
+            inactivityTimerJob?.cancel()
+            _normalizedRms.value = 0f
+            _isListening.value = false
+
+            // If client or recognizer busy, recreate speech recognizer cleanly
+            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                scope.launch {
+                    delay(300)
+                    initSpeechRecognizer()
+                }
+            }
+
+            // If speech was already recognized via partial results before timeout/no_match, deliver it!
+            val textSoFar = _spokenText.value.trim()
+            if (textSoFar.isNotBlank() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                triggerHapticFeedback()
+                onSpeechFinishedListener?.invoke(textSoFar)
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            inactivityTimerJob?.cancel()
+            _normalizedRms.value = 0f
+            _isListening.value = false
+
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val recognizedText = matches?.firstOrNull()?.trim() ?: _spokenText.value.trim()
+            if (recognizedText.isNotBlank()) {
+                _spokenText.value = recognizedText
+                triggerHapticFeedback()
+                onSpeechFinishedListener?.invoke(recognizedText)
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            inactivityTimerJob?.cancel()
+            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val partial = matches?.firstOrNull()?.trim() ?: ""
+            if (partial.isNotBlank()) {
+                _spokenText.value = partial
+            }
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    private fun resetSilenceTimer() {
-        silenceTimerJob?.cancel()
-        // Wait 3.5 seconds of sustained silence before auto-finalizing
-        if (speechAccumulator.isNotBlank() || interimSpeech.isNotBlank()) {
-            silenceTimerJob = scope.launch {
-                delay(3500)
-                if (isSessionActive) {
-                    finishListeningSession()
+    /**
+     * Starts listening with an inactivity timeout.
+     * If the user doesn't say anything within [inactivityTimeoutMillis], listening automatically closes.
+     * When the user speaks and then finishes, speech recognizer automatically stops listening like before,
+     * with extra safety time to prevent cutting off speech mid-sentence.
+     */
+    fun startListening(inactivityTimeoutMillis: Long = 8000L) {
+        stopSpeaking()
+        _spokenText.value = ""
+        _isListening.value = true
+        inactivityTimerJob?.cancel()
+
+        if (inactivityTimeoutMillis > 0) {
+            inactivityTimerJob = scope.launch {
+                delay(inactivityTimeoutMillis)
+                if (_isListening.value && _spokenText.value.isBlank()) {
+                    stopListening()
                 }
             }
         }
-    }
 
-    fun startListening() {
-        stopSpeaking()
-        isSessionActive = true
-        speechAccumulator.clear()
-        interimSpeech = ""
-        _spokenText.value = ""
-        _isListening.value = true
-        silenceTimerJob?.cancel()
         triggerHapticFeedback()
-        launchRecognizerCycle()
-    }
 
-    private fun launchRecognizerCycle() {
-        if (!isSessionActive) return
         try {
             speechRecognizer?.cancel()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -408,32 +397,31 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                // Extended safety duration so speech is not cut off prematurely during natural pauses
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
             }
             speechRecognizer?.startListening(intent)
-            _isListening.value = true
         } catch (_: Exception) {
-            scope.launch {
-                delay(300)
-                if (isSessionActive) launchRecognizerCycle()
-            }
+            _isListening.value = false
         }
     }
 
     /**
-     * Completes and finalizes the continuous speech session, submitting the accumulated text.
+     * Completes and finalizes speech immediately, submitting whatever text has been recognized.
      */
     fun finishListeningSession() {
-        silenceTimerJob?.cancel()
-        isSessionActive = false
+        inactivityTimerJob?.cancel()
         _isListening.value = false
         _normalizedRms.value = 0f
         try {
             speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
         } catch (_: Exception) {}
 
         val fullText = _spokenText.value.trim()
         if (fullText.isNotBlank()) {
+            triggerHapticFeedback()
             onSpeechFinishedListener?.invoke(fullText)
         }
     }
@@ -442,8 +430,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
      * Cancels active recording without submitting.
      */
     fun stopListening() {
-        silenceTimerJob?.cancel()
-        isSessionActive = false
+        inactivityTimerJob?.cancel()
         _isListening.value = false
         _normalizedRms.value = 0f
         try {
@@ -516,7 +503,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun destroy() {
-        silenceTimerJob?.cancel()
+        inactivityTimerJob?.cancel()
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()

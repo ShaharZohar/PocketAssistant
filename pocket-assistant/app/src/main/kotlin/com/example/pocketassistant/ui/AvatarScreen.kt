@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -66,16 +67,28 @@ fun AvatarScreen(
     var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
-    // Wire up continuous multi-chunk speech finished listener
-    DisposableEffect(voiceManager) {
+    // Wire up speech listeners: auto-submits on completion, auto-listens after responding
+    DisposableEffect(voiceManager, continuousMode) {
         voiceManager.onSpeechFinishedListener = { fullText ->
             if (fullText.isNotBlank()) {
                 viewModel.submitPrompt(fullText, voiceManager, isAvatarMode = true)
             }
         }
+        voiceManager.onSpeechCompletedListener = {
+            if (continuousMode && !viewModel.isProcessing.value) {
+                coroutineScope.launch {
+                    delay(500)
+                    if (continuousMode && !viewModel.isProcessing.value && !voiceManager.isListening.value) {
+                        voiceManager.startListening(inactivityTimeoutMillis = 8000L)
+                    }
+                }
+            }
+        }
         onDispose {
             voiceManager.onSpeechFinishedListener = null
+            voiceManager.onSpeechCompletedListener = null
         }
     }
 
@@ -301,19 +314,19 @@ fun AvatarScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // The Glowing AI Avatar Orb
             Box(
                 modifier = Modifier
-                    .size(240.dp)
+                    .size(200.dp)
                     .clickable {
                         if (isProcessing || isSpeaking) {
                             viewModel.cancelCurrentTask(voiceManager)
                         } else if (isListening) {
                             voiceManager.finishListeningSession()
                         } else {
-                            voiceManager.startListening()
+                            voiceManager.startListening(inactivityTimeoutMillis = 8000L)
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -327,7 +340,10 @@ fun AvatarScreen(
             // State Title
             Text(
                 text = when {
-                    effectiveState == AvatarVisualState.LISTENING -> if (spokenText.isBlank()) "Listening... (Speak naturally, won't cut off)" else "Listening... (Tap orb or finish when done)"
+                    effectiveState == AvatarVisualState.LISTENING -> {
+                        if (spokenText.isBlank()) "Listening... (Speak to reply • 8s timeout)"
+                        else "Listening... (Will auto-send when done speaking)"
+                    }
                     effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
                     effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
                     else -> "Tap orb or speak to interact"
@@ -341,15 +357,16 @@ fun AvatarScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp)
+                modifier = Modifier.padding(top = 8.dp)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Holographic Speech Bubble Card (Always clean, no raw errors)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 60.dp, max = 160.dp)
                     .padding(horizontal = 8.dp),
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0x22FFFFFF),
@@ -359,7 +376,9 @@ fun AvatarScreen(
                 )
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (spokenText.isNotBlank() && isListening) {
@@ -370,23 +389,23 @@ fun AvatarScreen(
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     Text(
                         text = lastSpokenText,
                         color = Color.White,
                         fontSize = 14.sp,
-                        lineHeight = 21.sp,
+                        lineHeight = 20.sp,
                         textAlign = TextAlign.Center,
                         fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Action Button: Stop if processing, Mic if idle, Finish & Send if listening
+            // Action Button: Stop if processing, Mic if idle, Stop Listening & Send if listening
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -413,15 +432,15 @@ fun AvatarScreen(
                     ) {
                         Button(
                             onClick = { voiceManager.finishListeningSession() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
                             shape = RoundedCornerShape(28.dp),
                             modifier = Modifier
                                 .height(52.dp)
                                 .shadow(8.dp, CircleShape)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = "Send", tint = Color.White)
+                            Icon(Icons.Default.Stop, contentDescription = "Stop Listening", tint = Color.White)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Finish Speaking", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Stop Listening", color = Color.White, fontWeight = FontWeight.Bold)
                         }
 
                         OutlinedButton(
@@ -435,7 +454,7 @@ fun AvatarScreen(
                     }
                 } else {
                     Button(
-                        onClick = { voiceManager.startListening() },
+                        onClick = { voiceManager.startListening(inactivityTimeoutMillis = 8000L) },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6200EE)),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
