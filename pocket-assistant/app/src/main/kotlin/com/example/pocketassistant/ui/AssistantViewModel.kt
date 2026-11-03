@@ -6,15 +6,26 @@ import com.example.pocketassistant.data.ChatMessage
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.OllamaService
 import com.example.pocketassistant.voice.VoiceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 enum class AssistantMode {
     OLLAMA_CHAT,
     CLAUDE_CODE
+}
+
+enum class AvatarEngineMode {
+    AUTO,        // Both: Smart intent auto-router (Default)
+    OLLAMA_ONLY, // Force Ollama
+    CLAUDE_ONLY  // Force Claude Code
 }
 
 enum class AvatarVisualState {
@@ -23,6 +34,13 @@ enum class AvatarVisualState {
     THINKING,
     SPEAKING
 }
+
+data class SystemAlert(
+    val id: String = UUID.randomUUID().toString(),
+    val timestamp: String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
+    val source: String, // "Claude", "Ollama", "Network"
+    val message: String
+)
 
 data class DisplayMessage(
     val sender: String,
@@ -61,6 +79,14 @@ class AssistantViewModel(
     private val _activeAgentTag = MutableStateFlow("Ollama")
     val activeAgentTag: StateFlow<String> = _activeAgentTag.asStateFlow()
 
+    // Avatar Engine Selection: Default is AUTO (Both engines)
+    private val _avatarEngineMode = MutableStateFlow(AvatarEngineMode.AUTO)
+    val avatarEngineMode: StateFlow<AvatarEngineMode> = _avatarEngineMode.asStateFlow()
+
+    // Collapsible System Alerts / Error list
+    private val _systemAlerts = MutableStateFlow<List<SystemAlert>>(emptyList())
+    val systemAlerts: StateFlow<List<SystemAlert>> = _systemAlerts.asStateFlow()
+
     private val chatHistory = mutableListOf<ChatMessage>()
     private var currentExecutionJob: Job? = null
 
@@ -70,6 +96,19 @@ class AssistantViewModel(
 
     fun setMode(newMode: AssistantMode) {
         _mode.value = newMode
+    }
+
+    fun setAvatarEngineMode(engineMode: AvatarEngineMode) {
+        _avatarEngineMode.value = engineMode
+    }
+
+    fun clearAlerts() {
+        _systemAlerts.value = emptyList()
+    }
+
+    fun addAlert(source: String, message: String) {
+        val alert = SystemAlert(source = source, message = message)
+        _systemAlerts.value = listOf(alert) + _systemAlerts.value
     }
 
     /**
@@ -100,16 +139,6 @@ class AssistantViewModel(
         _isProcessing.value = false
         _thinkingStatus.value = ""
         _avatarVisualState.value = AvatarVisualState.IDLE
-
-        // Append cancellation notice to the active message if incomplete
-        if (_messages.value.isNotEmpty()) {
-            val last = _messages.value.last()
-            if (last.sender != "You" && !last.content.endsWith(" [Cancelled]")) {
-                val updated = _messages.value.toMutableList()
-                updated[updated.lastIndex] = last.copy(content = last.content + " 🛑 [Cancelled by user]")
-                _messages.value = updated
-            }
-        }
     }
 
     fun submitPrompt(prompt: String, voiceManager: VoiceManager? = null, isAvatarMode: Boolean = false) {
@@ -119,7 +148,11 @@ class AssistantViewModel(
         }
 
         val targetMode = if (isAvatarMode) {
-            classifyIntent(prompt)
+            when (_avatarEngineMode.value) {
+                AvatarEngineMode.AUTO -> classifyIntent(prompt)
+                AvatarEngineMode.OLLAMA_ONLY -> AssistantMode.OLLAMA_CHAT
+                AvatarEngineMode.CLAUDE_ONLY -> AssistantMode.CLAUDE_CODE
+            }
         } else if (prompt.trim().startsWith("Claude", ignoreCase = true)) {
             AssistantMode.CLAUDE_CODE
         } else {
@@ -176,16 +209,42 @@ class AssistantViewModel(
             }
             voiceManager?.flushRemainingSpeech()
             chatHistory.add(ChatMessage(role = "assistant", content = assistantReply))
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            // User paused/stopped: preserve whatever response was streamed so far!
             val updatedList = _messages.value.toMutableList()
-            val msg = if (e.message?.contains("timeout", ignoreCase = true) == true) {
-                "⚠️ Timeout connecting to ${_hostIp.value}:8765\n• If using Tailscale: Toggle Tailscale ON.\n• If on same Wi-Fi: Tap Settings ⚙️ and use 10.218.75.9"
-            } else {
-                "Error: ${e.message}\nCheck host IP in Settings ⚙️"
+            if (assistantMessageIndex < updatedList.size) {
+                val cutText = if (assistantReply.isNotBlank()) {
+                    "$assistantReply\n\n🛑 [Stopped by user]"
+                } else {
+                    "🛑 [Stopped by user]"
+                }
+                updatedList[assistantMessageIndex] = DisplayMessage("Ollama", cutText)
+                _messages.value = updatedList
+                _avatarLastSpoken.value = cutText
             }
-            updatedList[assistantMessageIndex] = DisplayMessage("Ollama", msg)
-            _messages.value = updatedList
-            _avatarLastSpoken.value = msg
+            if (assistantReply.isNotBlank()) {
+                chatHistory.add(ChatMessage(role = "assistant", content = assistantReply))
+            }
+        } catch (e: Exception) {
+            val isTimeout = e.message?.contains("timeout", ignoreCase = true) == true
+            val errorSummary = if (isTimeout) {
+                "Timeout connecting to ${_hostIp.value}:8765. Verify Tailscale is active."
+            } else {
+                "Ollama Error: ${e.message ?: "Unknown error"}"
+            }
+            addAlert("Ollama", errorSummary)
+
+            val updatedList = _messages.value.toMutableList()
+            val msg = if (assistantReply.isNotBlank()) {
+                "$assistantReply\n\n⚠️ [Connection interrupted: $errorSummary]"
+            } else {
+                "⚠️ $errorSummary\nCheck host IP in Settings ⚙️"
+            }
+            if (assistantMessageIndex < updatedList.size) {
+                updatedList[assistantMessageIndex] = DisplayMessage("Ollama", msg)
+                _messages.value = updatedList
+            }
+            _avatarLastSpoken.value = if (assistantReply.isNotBlank()) assistantReply else "I encountered a connection issue. See alerts above."
         }
     }
 
@@ -217,7 +276,8 @@ class AssistantViewModel(
                     }
                     "error" -> {
                         terminalLogs += "\n✗ Error: ${event.message}\n"
-                        _avatarLastSpoken.value = "Task failed: ${event.message}"
+                        addAlert("Claude", event.message ?: "Task error")
+                        _avatarLastSpoken.value = "Task stopped with an error. See alerts."
                     }
                 }
 
@@ -228,22 +288,36 @@ class AssistantViewModel(
                 }
             }
             voiceManager?.flushRemainingSpeech()
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            // User paused/stopped: preserve whatever terminal output was collected!
             val updatedList = _messages.value.toMutableList()
+            if (messageIndex < updatedList.size) {
+                val cutText = terminalLogs + "\n🛑 [Command execution stopped by user]\n"
+                updatedList[messageIndex] = DisplayMessage("Claude", cutText, isTerminal = true)
+                _messages.value = updatedList
+            }
+            _avatarLastSpoken.value = "Command stopped by user."
+        } catch (e: Exception) {
             val isAbort = e.message?.contains("abort", ignoreCase = true) == true ||
                 e.message?.contains("reset", ignoreCase = true) == true ||
                 e.message?.contains("broken pipe", ignoreCase = true) == true
-            val msg = when {
+            val errorSummary = when {
                 e.message?.contains("timeout", ignoreCase = true) == true ->
-                    "⚠️ Connection timeout reaching ${_hostIp.value}:8765\n• If using Tailscale: Toggle Tailscale ON.\n• If on same Wi-Fi: Tap Settings ⚙️ and use 10.218.75.9"
+                    "Connection timeout reaching ${_hostIp.value}:8765. Verify Tailscale is active."
                 isAbort ->
-                    "⚠️ Connection dropped by mobile network/Tailscale.\n• Keep Tailscale active on phone.\n• Or use LAN IP 10.218.75.9 in Settings ⚙️ if on local Wi-Fi."
+                    "Connection interrupted by mobile network or Tailscale."
                 else ->
-                    "Relay Error: ${e.message}\nCheck host IP in Settings ⚙️"
+                    "Relay Error: ${e.message ?: "Connection error"}"
             }
-            updatedList[messageIndex] = DisplayMessage("Claude", msg, isTerminal = true)
-            _messages.value = updatedList
-            _avatarLastSpoken.value = msg
+            addAlert("Claude", errorSummary)
+
+            val updatedList = _messages.value.toMutableList()
+            val finalMsg = terminalLogs + "\n⚠️ [Interrupted: $errorSummary]\n"
+            if (messageIndex < updatedList.size) {
+                updatedList[messageIndex] = DisplayMessage("Claude", finalMsg, isTerminal = true)
+                _messages.value = updatedList
+            }
+            _avatarLastSpoken.value = "Connection interrupted. Check alerts above."
         }
     }
 }

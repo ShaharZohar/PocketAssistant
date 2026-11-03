@@ -3,6 +3,11 @@ package com.example.pocketassistant.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,10 +17,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.voice.VoiceManager
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -51,22 +59,44 @@ fun AvatarScreen(
     val lastSpokenText by viewModel.avatarLastSpoken.collectAsState()
     val activeAgent by viewModel.activeAgentTag.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
+    val engineMode by viewModel.avatarEngineMode.collectAsState()
+    val alerts by viewModel.systemAlerts.collectAsState()
 
     var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showAlertsList by remember { mutableStateOf(false) }
+
+    // Safety grace period before auto-submitting speech (prevents cutting user off)
+    var pendingSpeechText by remember { mutableStateOf("") }
+    var speechGraceCountdown by remember { mutableIntStateOf(0) }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
         isSpeaking -> AvatarVisualState.SPEAKING
         isProcessing -> AvatarVisualState.THINKING
-        isListening -> AvatarVisualState.LISTENING
+        isListening || speechGraceCountdown > 0 -> AvatarVisualState.LISTENING
         else -> AvatarVisualState.IDLE
     }
 
-    // Auto-submit when user finishes speaking
+    // Debounced safety timer so speech pauses don't cut user off prematurely
     LaunchedEffect(isListening, spokenText) {
-        if (!isListening && spokenText.isNotBlank()) {
-            viewModel.submitPrompt(spokenText, voiceManager, isAvatarMode = true)
+        if (isListening && spokenText.isNotBlank()) {
+            pendingSpeechText = spokenText
+            speechGraceCountdown = 0
+        } else if (!isListening && pendingSpeechText.isNotBlank()) {
+            // Give 2 seconds of grace time before closing hearing
+            speechGraceCountdown = 2
+            while (speechGraceCountdown > 0) {
+                delay(1000)
+                if (isListening) {
+                    speechGraceCountdown = 0
+                    return@LaunchedEffect
+                }
+                speechGraceCountdown--
+            }
+            val textToSubmit = pendingSpeechText
+            pendingSpeechText = ""
+            viewModel.submitPrompt(textToSubmit, voiceManager, isAvatarMode = true)
         }
     }
 
@@ -91,7 +121,7 @@ fun AvatarScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar with Engine Pill & Hands-Free
+            // TOP BAR: Engine Pill & Controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -112,11 +142,21 @@ fun AvatarScreen(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (activeAgent == "Claude") Color(0xFF00FF7F) else Color(0xFF7C4DFF))
+                                .background(
+                                    when (engineMode) {
+                                        AvatarEngineMode.CLAUDE_ONLY -> Color(0xFF00FF7F)
+                                        AvatarEngineMode.OLLAMA_ONLY -> Color(0xFF7C4DFF)
+                                        AvatarEngineMode.AUTO -> if (activeAgent == "Claude") Color(0xFF00FF7F) else Color(0xFF00E5FF)
+                                    }
+                                )
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isProcessing) "⚡ Routing: $activeAgent" else "✨ Auto-Brain: Ollama & Claude",
+                            text = if (isProcessing) "⚡ Routing: $activeAgent" else when (engineMode) {
+                                AvatarEngineMode.AUTO -> "✨ Auto-Brain (Ollama & Claude)"
+                                AvatarEngineMode.OLLAMA_ONLY -> "💬 Ollama Mode"
+                                AvatarEngineMode.CLAUDE_ONLY -> "⚡ Claude Code Mode"
+                            },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -149,7 +189,132 @@ fun AvatarScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            // ENGINE SELECTOR: Default is Auto (Both engines), user can select Claude or Ollama
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    color = Color(0x1AFFFFFF),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color(0x22FFFFFF))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Option 1: Auto (Both) - DEFAULT
+                        EngineChip(
+                            label = "✨ Auto (Both)",
+                            isSelected = engineMode == AvatarEngineMode.AUTO,
+                            activeColor = Color(0xFF7C4DFF),
+                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.AUTO) }
+                        )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        // Option 2: Ollama Only
+                        EngineChip(
+                            label = "💬 Ollama",
+                            isSelected = engineMode == AvatarEngineMode.OLLAMA_ONLY,
+                            activeColor = Color(0xFF3D5AFE),
+                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.OLLAMA_ONLY) }
+                        )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        // Option 3: Claude Code Only
+                        EngineChip(
+                            label = "⚡ Claude Code",
+                            isSelected = engineMode == AvatarEngineMode.CLAUDE_ONLY,
+                            activeColor = Color(0xFF00C853),
+                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.CLAUDE_ONLY) }
+                        )
+                    }
+                }
+            }
+
+            // EXPANDABLE ALERTS DRAWER: Hidden by default, expandable to see all alerts in small font
+            if (alerts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = Color(0x29FF5252),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0x55FF5252)),
+                    modifier = Modifier.clickable { showAlertsList = !showAlertsList }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = "Alerts",
+                            tint = Color(0xFFFF5252),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${alerts.size} alert${if (alerts.size > 1) "s" else ""} • Tap to ${if (showAlertsList) "hide" else "expand"}",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showAlertsList,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0x1F000000),
+                        border = BorderStroke(1.dp, Color(0x33FF5252))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "System Alerts Log",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFF8A80)
+                                )
+                                TextButton(
+                                    onClick = { viewModel.clearAlerts() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = Color(0xAAFFFFFF), modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Clear", fontSize = 10.sp, color = Color(0xAAFFFFFF))
+                                }
+                            }
+                            HorizontalDivider(color = Color(0x22FFFFFF), modifier = Modifier.padding(vertical = 4.dp))
+                            alerts.take(5).forEach { alert ->
+                                Text(
+                                    text = "[${alert.timestamp}] [${alert.source}]: ${alert.message}",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFE0E0E0),
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
 
             // The Glowing AI Avatar Orb
             Box(
@@ -172,36 +337,38 @@ fun AvatarScreen(
                 )
             }
 
-            // State Title
+            // State Title with speech safety countdown feedback
             Text(
-                text = when (effectiveState) {
-                    AvatarVisualState.LISTENING -> "Listening to you..."
-                    AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
-                    AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
-                    AvatarVisualState.IDLE -> "Tap orb or speak to interact"
+                text = when {
+                    speechGraceCountdown > 0 -> "Finishing up in ${speechGraceCountdown}s... (Keep speaking or wait)"
+                    effectiveState == AvatarVisualState.LISTENING -> "Listening to you..."
+                    effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
+                    effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
+                    else -> "Tap orb or speak to interact"
                 },
-                color = when (effectiveState) {
-                    AvatarVisualState.LISTENING -> Color(0xFFFF5252)
-                    AvatarVisualState.THINKING -> Color(0xFF00E5FF)
-                    AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
-                    AvatarVisualState.IDLE -> Color(0xAAFFFFFF)
+                color = when {
+                    speechGraceCountdown > 0 -> Color(0xFFFFD54F)
+                    effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
+                    effectiveState == AvatarVisualState.THINKING -> Color(0xFF00E5FF)
+                    effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
+                    else -> Color(0xAAFFFFFF)
                 },
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 16.dp)
+                modifier = Modifier.padding(top = 12.dp)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Holographic Speech Bubble Card
+            // Holographic Speech Bubble Card (Always clean, no raw errors)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0x22FFFFFF),
-                border = androidx.compose.foundation.BorderStroke(
+                border = BorderStroke(
                     width = 1.dp,
                     color = Color(0x33FFFFFF)
                 )
@@ -210,11 +377,11 @@ fun AvatarScreen(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (spokenText.isNotBlank() && isListening) {
+                    if (pendingSpeechText.isNotBlank() && (isListening || speechGraceCountdown > 0)) {
                         Text(
-                            text = "\"$spokenText\"",
+                            text = "\"$pendingSpeechText\"",
                             color = Color(0xFFE0E0E0),
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                             textAlign = TextAlign.Center
                         )
@@ -224,21 +391,21 @@ fun AvatarScreen(
                     Text(
                         text = lastSpokenText,
                         color = Color.White,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
                         textAlign = TextAlign.Center,
                         fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             // Action Button: Stop if processing, Mic if idle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                    .padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
                 if (isProcessing || isSpeaking) {
@@ -247,7 +414,7 @@ fun AvatarScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
-                            .height(56.dp)
+                            .height(52.dp)
                             .shadow(8.dp, CircleShape)
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White)
@@ -268,7 +435,7 @@ fun AvatarScreen(
                         ),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
-                            .height(56.dp)
+                            .height(52.dp)
                             .shadow(8.dp, CircleShape)
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color.White)
@@ -294,6 +461,28 @@ fun AvatarScreen(
     }
 }
 
+@Composable
+private fun EngineChip(
+    label: String,
+    isSelected: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (isSelected) activeColor else Color.Transparent,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            color = if (isSelected) Color.White else Color(0xAAFFFFFF),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
 /**
  * High-tech animated AI energy orb rendered with Jetpack Compose Canvas.
  */
@@ -309,107 +498,132 @@ fun FuturisticAvatarOrb(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = LinearEasing),
+            animation = tween(8000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "rotation"
     )
 
-    // Gentle breathing pulse
-    val breathScale by infiniteTransition.animateFloat(
-        initialValue = 0.9f,
+    // Breathing pulse for idle & thinking states
+    val pulse by infiniteTransition.animateFloat(
+        initialValue = 0.95f,
         targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "breath"
+        label = "pulse"
     )
 
-    // Dynamic orb colors based on state
-    val coreColor1 by animateColorAsState(
-        targetValue = when (state) {
-            AvatarVisualState.LISTENING -> Color(0xFFFF1744)
-            AvatarVisualState.THINKING -> Color(0xFF00E5FF)
-            AvatarVisualState.SPEAKING -> Color(0xFF00E676)
-            AvatarVisualState.IDLE -> Color(0xFF7C4DFF)
-        },
-        label = "color1"
+    // Dynamic color transition based on state
+    val targetPrimaryColor = when (state) {
+        AvatarVisualState.LISTENING -> Color(0xFFFF5252)
+        AvatarVisualState.THINKING -> Color(0xFF00E5FF)
+        AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
+        AvatarVisualState.IDLE -> Color(0xFF7C4DFF)
+    }
+
+    val animatedColor by animateColorAsState(
+        targetValue = targetPrimaryColor,
+        animationSpec = tween(500),
+        label = "orbColor"
     )
 
-    val coreColor2 by animateColorAsState(
-        targetValue = when (state) {
-            AvatarVisualState.LISTENING -> Color(0xFFFF8A80)
-            AvatarVisualState.THINKING -> Color(0xFF80D8FF)
-            AvatarVisualState.SPEAKING -> Color(0xFFB9F6CA)
-            AvatarVisualState.IDLE -> Color(0xFFB388FF)
-        },
-        label = "color2"
-    )
+    val coreRadiusMultiplier = when (state) {
+        AvatarVisualState.LISTENING -> 1.0f + (rmsLevel * 0.45f)
+        AvatarVisualState.SPEAKING -> 1.0f + (pulse * 0.12f)
+        AvatarVisualState.THINKING -> pulse
+        AvatarVisualState.IDLE -> pulse * 0.98f
+    }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val center = Offset(size.width / 2, size.height / 2)
-        val baseRadius = size.width / 3.2f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val baseRadius = size.minDimension / 3.4f
+        val coreRadius = baseRadius * coreRadiusMultiplier
 
-        // 1. Audio-reactive outer aura
-        val reactiveRadius = if (state == AvatarVisualState.LISTENING) {
-            baseRadius * (1f + (rmsLevel * 0.7f))
-        } else if (state == AvatarVisualState.SPEAKING) {
-            baseRadius * breathScale * 1.25f
-        } else {
-            baseRadius * breathScale
+        // Outermost Audio Ripple Ring (Listening only)
+        if (state == AvatarVisualState.LISTENING) {
+            val rippleRadius = baseRadius * (1.25f + rmsLevel * 0.65f)
+            drawCircle(
+                color = animatedColor.copy(alpha = 0.25f),
+                radius = rippleRadius,
+                center = center,
+                style = Stroke(width = 3.dp.toPx())
+            )
         }
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(coreColor1.copy(alpha = 0.45f), Color.Transparent),
-                center = center,
-                radius = reactiveRadius * 1.4f
-            ),
-            center = center,
-            radius = reactiveRadius * 1.4f
-        )
-
-        // 2. Orbital Sci-Fi Rings
-        val ringCount = 3
-        for (i in 0 until ringCount) {
-            val ringRadius = baseRadius * (1.1f + i * 0.15f)
-            val angleOffset = Math.toRadians((rotation * (if (i % 2 == 0) 1 else -1) + (i * 60)).toDouble())
-
+        // Concentric Orbital Rings
+        for (i in 1..3) {
+            val ringRadius = baseRadius + (i * 16.dp.toPx())
             drawCircle(
-                color = coreColor2.copy(alpha = 0.35f - (i * 0.08f)),
-                center = center,
+                color = animatedColor.copy(alpha = 0.18f / i),
                 radius = ringRadius,
-                style = Stroke(width = 2.dp.toPx())
-            )
-
-            // Orbiting particle beads
-            val particleX = center.x + ringRadius * cos(angleOffset).toFloat()
-            val particleY = center.y + ringRadius * sin(angleOffset).toFloat()
-            drawCircle(
-                color = coreColor2,
-                center = Offset(particleX, particleY),
-                radius = 4.dp.toPx()
+                center = center,
+                style = Stroke(width = (2.5f - i * 0.5f).dp.toPx())
             )
         }
 
-        // 3. Central Luminous Core
+        // Orbiting Particle 1
+        val rad1 = Math.toRadians((rotation * 1.5).toDouble())
+        val orbitDist1 = baseRadius + 24.dp.toPx()
+        val moon1 = Offset(
+            x = center.x + (orbitDist1 * cos(rad1)).toFloat(),
+            y = center.y + (orbitDist1 * sin(rad1)).toFloat()
+        )
         drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(coreColor2, coreColor1),
-                center = center,
-                radius = baseRadius
-            ),
-            center = center,
-            radius = baseRadius * breathScale
+            color = Color.White.copy(alpha = 0.85f),
+            radius = 4.dp.toPx(),
+            center = moon1
         )
 
-        // 4. Inner Energy Glimmer
+        // Orbiting Particle 2 (counter-rotation)
+        val rad2 = Math.toRadians((-rotation).toDouble())
+        val orbitDist2 = baseRadius + 38.dp.toPx()
+        val moon2 = Offset(
+            x = center.x + (orbitDist2 * cos(rad2)).toFloat(),
+            y = center.y + (orbitDist2 * sin(rad2)).toFloat()
+        )
         drawCircle(
-            color = Color.White.copy(alpha = 0.4f),
-            center = Offset(center.x - baseRadius * 0.25f, center.y - baseRadius * 0.25f),
-            radius = baseRadius * 0.3f
+            color = animatedColor.copy(alpha = 0.7f),
+            radius = 3.dp.toPx(),
+            center = moon2
+        )
+
+        // Soft Outer Glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    animatedColor.copy(alpha = 0.55f),
+                    animatedColor.copy(alpha = 0.15f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = coreRadius * 1.6f
+            ),
+            radius = coreRadius * 1.6f,
+            center = center
+        )
+
+        // High-Tech Energy Orb Core
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    animatedColor,
+                    animatedColor.copy(alpha = 0.8f)
+                ),
+                center = Offset(center.x - coreRadius * 0.25f, center.y - coreRadius * 0.25f),
+                radius = coreRadius
+            ),
+            radius = coreRadius,
+            center = center
+        )
+
+        // Inner Specular Flare / Hologram Ring
+        drawCircle(
+            color = Color.White.copy(alpha = 0.45f),
+            radius = coreRadius * 0.35f,
+            center = Offset(center.x - coreRadius * 0.2f, center.y - coreRadius * 0.2f)
         )
     }
 }
-
