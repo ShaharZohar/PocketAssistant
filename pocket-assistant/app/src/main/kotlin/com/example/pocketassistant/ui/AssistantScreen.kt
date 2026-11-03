@@ -76,9 +76,14 @@ fun AssistantScreen(
         }
     }
 
-    LaunchedEffect(isListening, spokenText) {
-        if (!isListening && spokenText.isNotBlank()) {
-            viewModel.submitPrompt(spokenText, voiceManager)
+    DisposableEffect(voiceManager) {
+        voiceManager.onSpeechFinishedListener = { text ->
+            if (text.isNotBlank()) {
+                viewModel.submitPrompt(text, voiceManager)
+            }
+        }
+        onDispose {
+            voiceManager.onSpeechFinishedListener = null
         }
     }
 
@@ -226,7 +231,7 @@ fun AssistantScreen(
                     IconButton(
                         onClick = {
                             if (isListening) {
-                                voiceManager.stopListening()
+                                voiceManager.finishListeningSession()
                             } else {
                                 voiceManager.startListening()
                             }

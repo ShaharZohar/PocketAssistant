@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
@@ -66,38 +67,24 @@ fun AvatarScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
 
-    // Safety grace period before auto-submitting speech (prevents cutting user off)
-    var pendingSpeechText by remember { mutableStateOf("") }
-    var speechGraceCountdown by remember { mutableIntStateOf(0) }
+    // Wire up continuous multi-chunk speech finished listener
+    DisposableEffect(voiceManager) {
+        voiceManager.onSpeechFinishedListener = { fullText ->
+            if (fullText.isNotBlank()) {
+                viewModel.submitPrompt(fullText, voiceManager, isAvatarMode = true)
+            }
+        }
+        onDispose {
+            voiceManager.onSpeechFinishedListener = null
+        }
+    }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
         isSpeaking -> AvatarVisualState.SPEAKING
         isProcessing -> AvatarVisualState.THINKING
-        isListening || speechGraceCountdown > 0 -> AvatarVisualState.LISTENING
+        isListening -> AvatarVisualState.LISTENING
         else -> AvatarVisualState.IDLE
-    }
-
-    // Debounced safety timer so speech pauses don't cut user off prematurely
-    LaunchedEffect(isListening, spokenText) {
-        if (isListening && spokenText.isNotBlank()) {
-            pendingSpeechText = spokenText
-            speechGraceCountdown = 0
-        } else if (!isListening && pendingSpeechText.isNotBlank()) {
-            // Give 2 seconds of grace time before closing hearing
-            speechGraceCountdown = 2
-            while (speechGraceCountdown > 0) {
-                delay(1000)
-                if (isListening) {
-                    speechGraceCountdown = 0
-                    return@LaunchedEffect
-                }
-                speechGraceCountdown--
-            }
-            val textToSubmit = pendingSpeechText
-            pendingSpeechText = ""
-            viewModel.submitPrompt(textToSubmit, voiceManager, isAvatarMode = true)
-        }
     }
 
     Box(
@@ -324,7 +311,7 @@ fun AvatarScreen(
                         if (isProcessing || isSpeaking) {
                             viewModel.cancelCurrentTask(voiceManager)
                         } else if (isListening) {
-                            voiceManager.stopListening()
+                            voiceManager.finishListeningSession()
                         } else {
                             voiceManager.startListening()
                         }
@@ -337,17 +324,15 @@ fun AvatarScreen(
                 )
             }
 
-            // State Title with speech safety countdown feedback
+            // State Title
             Text(
                 text = when {
-                    speechGraceCountdown > 0 -> "Finishing up in ${speechGraceCountdown}s... (Keep speaking or wait)"
-                    effectiveState == AvatarVisualState.LISTENING -> "Listening to you..."
+                    effectiveState == AvatarVisualState.LISTENING -> if (spokenText.isBlank()) "Listening... (Speak naturally, won't cut off)" else "Listening... (Tap orb or finish when done)"
                     effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
                     effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
                     else -> "Tap orb or speak to interact"
                 },
                 color = when {
-                    speechGraceCountdown > 0 -> Color(0xFFFFD54F)
                     effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
                     effectiveState == AvatarVisualState.THINKING -> Color(0xFF00E5FF)
                     effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
@@ -377,10 +362,10 @@ fun AvatarScreen(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (pendingSpeechText.isNotBlank() && (isListening || speechGraceCountdown > 0)) {
+                    if (spokenText.isNotBlank() && isListening) {
                         Text(
-                            text = "\"$pendingSpeechText\"",
-                            color = Color(0xFFE0E0E0),
+                            text = "\"$spokenText\"",
+                            color = Color(0xFF00E5FF),
                             fontSize = 14.sp,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                             textAlign = TextAlign.Center
@@ -401,7 +386,7 @@ fun AvatarScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Action Button: Stop if processing, Mic if idle
+            // Action Button: Stop if processing, Mic if idle, Finish & Send if listening
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,18 +406,37 @@ fun AvatarScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Stop / Cancel", color = Color.White, fontWeight = FontWeight.Bold)
                     }
+                } else if (isListening) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = { voiceManager.finishListeningSession() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853)),
+                            shape = RoundedCornerShape(28.dp),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .shadow(8.dp, CircleShape)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = "Send", tint = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Finish Speaking", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = { voiceManager.stopListening() },
+                            shape = RoundedCornerShape(28.dp),
+                            modifier = Modifier.height(52.dp),
+                            border = BorderStroke(1.dp, Color(0x66FFFFFF))
+                        ) {
+                            Text("Cancel", color = Color.White)
+                        }
+                    }
                 } else {
                     Button(
-                        onClick = {
-                            if (isListening) {
-                                voiceManager.stopListening()
-                            } else {
-                                voiceManager.startListening()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isListening) Color(0xFFFF5252) else Color(0xFF6200EE)
-                        ),
+                        onClick = { voiceManager.startListening() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6200EE)),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
                             .height(52.dp)
@@ -441,7 +445,7 @@ fun AvatarScreen(
                         Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            if (isListening) "Listening..." else "Tap to Speak",
+                            "Tap to Speak",
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )

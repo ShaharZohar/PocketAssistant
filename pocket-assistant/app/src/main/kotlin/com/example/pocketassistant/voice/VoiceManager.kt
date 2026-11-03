@@ -15,6 +15,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,11 +69,18 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val _useGoogleTts = MutableStateFlow(prefs.getBoolean("use_google_tts", true))
     val useGoogleTts: StateFlow<Boolean> = _useGoogleTts.asStateFlow()
 
+    // Multi-chunk Continuous Speech Session (Never cuts user off mid-sentence)
+    private var isSessionActive = false
+    private var silenceTimerJob: Job? = null
+    private val speechAccumulator = StringBuilder()
+    private var interimSpeech = ""
+
+    var onSpeechFinishedListener: ((String) -> Unit)? = null
+    var onSpeechCompletedListener: (() -> Unit)? = null
+
     private val sentenceBuffer = StringBuilder()
     private val activeUtteranceCounter = AtomicInteger(0)
     private var lastUtteranceId: String? = null
-
-    var onSpeechCompletedListener: (() -> Unit)? = null
 
     private val scope = CoroutineScope(Dispatchers.Main)
 
@@ -85,7 +93,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         val googleTtsPkg = "com.google.android.tts"
         val isGoogleAvailable = isPackageInstalled(googleTtsPkg)
 
-        // Automatically prioritize Google Speech Services for Neural / Human quality
+        // Prioritize Google Speech Services for Neural / Human quality
         tts = if (_useGoogleTts.value && isGoogleAvailable) {
             TextToSpeech(context, this, googleTtsPkg)
         } else {
@@ -176,7 +184,6 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
         }
 
-        // Priority list of Google's neural wave synthesis voices
         val preferred = listOf("sfg", "tpd", "iom", "iob", "network")
         var chosen: Voice? = null
         for (pref in preferred) {
@@ -227,24 +234,15 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
      */
     fun cleanTextForSpeech(raw: String): String {
         var text = raw
-        // Code blocks ```code``` -> "Here is the code."
         text = text.replace(Regex("```[\\s\\S]*?```"), " Here is the code. ")
-        // Inline code `code` -> code
         text = text.replace(Regex("`([^`]+)`"), "$1")
-        // Markdown headers
         text = text.replace(Regex("^#{1,6}\\s*", RegexOption.MULTILINE), "")
-        // Bold and italic formatting
         text = text.replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
         text = text.replace(Regex("\\*([^*]+)\\*"), "$1")
-        // URLs
         text = text.replace(Regex("https?://\\S+"), " web link ")
-        // Bullet markers
         text = text.replace(Regex("^[\\s]*[-*•]\\s*", RegexOption.MULTILINE), "")
-        // Citations [1]
         text = text.replace(Regex("\\[\\d+\\]"), "")
-        // Filter out miscellaneous unicode symbols/emojis that sound robotic when read out
         text = text.replace(Regex("[\\p{So}\\p{Cn}]"), "")
-        // Normalize whitespaces
         return text.replace(Regex("\\s+"), " ").trim()
     }
 
@@ -277,79 +275,181 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun initSpeechRecognizer() {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (isSessionActive) {
                         _isListening.value = true
-                        triggerHapticFeedback()
                     }
+                }
 
-                    override fun onBeginningOfSpeech() {
-                        _isListening.value = true
-                        stopSpeaking()
+                override fun onBeginningOfSpeech() {
+                    stopSpeaking()
+                    silenceTimerJob?.cancel()
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    _normalizedRms.value = normalized
+                    if (normalized > 0.2f) {
+                        resetSilenceTimer()
                     }
+                }
 
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        _normalizedRms.value = normalized
-                    }
+                override fun onBufferReceived(buffer: ByteArray?) {}
 
-                    override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    // Audio chunk ended - DO NOT cancel session!
+                    // Keep listening active and allow continuous talk across pauses
+                    _normalizedRms.value = 0f
+                    resetSilenceTimer()
+                }
 
-                    override fun onEndOfSpeech() {
-                        _isListening.value = false
-                        _normalizedRms.value = 0f
-                        triggerHapticFeedback()
-                    }
-
-                    override fun onError(error: Int) {
-                        _isListening.value = false
-                        _normalizedRms.value = 0f
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        if (!matches.isNullOrEmpty()) {
-                            _spokenText.value = matches[0]
+                override fun onError(error: Int) {
+                    _normalizedRms.value = 0f
+                    if (isSessionActive) {
+                        if (speechAccumulator.isNotEmpty()) {
+                            resetSilenceTimer()
                         }
+                        // Immediately re-launch the recognizer so pauses don't cut off user!
+                        scope.launch {
+                            delay(150)
+                            if (isSessionActive && !_isSpeaking.value) {
+                                launchRecognizerCycle()
+                            }
+                        }
+                    } else {
                         _isListening.value = false
-                        _normalizedRms.value = 0f
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val finalChunk = matches?.firstOrNull()?.trim() ?: ""
+                    if (finalChunk.isNotBlank()) {
+                        if (speechAccumulator.isNotEmpty()) {
+                            speechAccumulator.append(" ")
+                        }
+                        speechAccumulator.append(finalChunk)
+                        interimSpeech = ""
+                        updateFullSpokenText()
                     }
 
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        if (!matches.isNullOrEmpty()) {
-                            _spokenText.value = matches[0]
+                    resetSilenceTimer()
+
+                    // Immediately restart recognizer loop while session is active
+                    if (isSessionActive) {
+                        scope.launch {
+                            delay(100)
+                            if (isSessionActive && !_isSpeaking.value) {
+                                launchRecognizerCycle()
+                            }
                         }
                     }
+                }
 
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val partial = matches?.firstOrNull()?.trim() ?: ""
+                    if (partial.isNotBlank()) {
+                        interimSpeech = partial
+                        updateFullSpokenText()
+                        resetSilenceTimer()
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+    }
+
+    private fun updateFullSpokenText() {
+        val full = if (interimSpeech.isNotBlank()) {
+            if (speechAccumulator.isNotEmpty()) "${speechAccumulator} $interimSpeech" else interimSpeech
+        } else {
+            speechAccumulator.toString()
+        }
+        _spokenText.value = full.trim()
+    }
+
+    private fun resetSilenceTimer() {
+        silenceTimerJob?.cancel()
+        // Wait 3.5 seconds of sustained silence before auto-finalizing
+        if (speechAccumulator.isNotBlank() || interimSpeech.isNotBlank()) {
+            silenceTimerJob = scope.launch {
+                delay(3500)
+                if (isSessionActive) {
+                    finishListeningSession()
+                }
             }
         }
     }
 
     fun startListening() {
         stopSpeaking()
+        isSessionActive = true
+        speechAccumulator.clear()
+        interimSpeech = ""
         _spokenText.value = ""
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // Extended safety buffers so user speech isn't cut off when pausing or thinking
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
-        }
-        speechRecognizer?.startListening(intent)
         _isListening.value = true
+        silenceTimerJob?.cancel()
+        triggerHapticFeedback()
+        launchRecognizerCycle()
     }
 
-    fun stopListening() {
-        speechRecognizer?.stopListening()
+    private fun launchRecognizerCycle() {
+        if (!isSessionActive) return
+        try {
+            speechRecognizer?.cancel()
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            speechRecognizer?.startListening(intent)
+            _isListening.value = true
+        } catch (_: Exception) {
+            scope.launch {
+                delay(300)
+                if (isSessionActive) launchRecognizerCycle()
+            }
+        }
+    }
+
+    /**
+     * Completes and finalizes the continuous speech session, submitting the accumulated text.
+     */
+    fun finishListeningSession() {
+        silenceTimerJob?.cancel()
+        isSessionActive = false
         _isListening.value = false
         _normalizedRms.value = 0f
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {}
+
+        val fullText = _spokenText.value.trim()
+        if (fullText.isNotBlank()) {
+            onSpeechFinishedListener?.invoke(fullText)
+        }
+    }
+
+    /**
+     * Cancels active recording without submitting.
+     */
+    fun stopListening() {
+        silenceTimerJob?.cancel()
+        isSessionActive = false
+        _isListening.value = false
+        _normalizedRms.value = 0f
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {}
     }
 
     fun feedTokenToSpeech(token: String) {
@@ -416,6 +516,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun destroy() {
+        silenceTimerJob?.cancel()
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
