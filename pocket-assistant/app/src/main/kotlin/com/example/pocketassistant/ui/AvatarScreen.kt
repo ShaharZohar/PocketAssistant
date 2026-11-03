@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,8 +50,10 @@ fun AvatarScreen(
     val avatarVisualState by viewModel.avatarVisualState.collectAsState()
     val lastSpokenText by viewModel.avatarLastSpoken.collectAsState()
     val activeAgent by viewModel.activeAgentTag.collectAsState()
+    val hostIp by viewModel.hostIp.collectAsState()
 
     var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
@@ -121,17 +124,28 @@ fun AvatarScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = {
-                        continuousMode = !continuousMode
-                        voiceManager.isContinuousModeEnabled = continuousMode
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            continuousMode = !continuousMode
+                            voiceManager.isContinuousModeEnabled = continuousMode
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Hearing,
+                            contentDescription = "Hands-free Mode",
+                            tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF)
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Hearing,
-                        contentDescription = "Hands-free Mode",
-                        tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF)
-                    )
+                    IconButton(
+                        onClick = { showSettingsDialog = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
 
@@ -268,6 +282,15 @@ fun AvatarScreen(
                 }
             }
         }
+    }
+
+    if (showSettingsDialog) {
+        AppSettingsDialog(
+            currentIp = hostIp,
+            voiceManager = voiceManager,
+            onDismiss = { showSettingsDialog = false },
+            onSaveIp = { viewModel.setHostIp(it) }
+        )
     }
 }
 

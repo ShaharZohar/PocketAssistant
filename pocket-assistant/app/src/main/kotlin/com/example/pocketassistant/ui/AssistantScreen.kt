@@ -268,40 +268,11 @@ fun AssistantScreen(
     }
 
     if (showSettingsDialog) {
-        var tempIp by remember { mutableStateOf(hostIp) }
-        AlertDialog(
-            onDismissRequest = { showSettingsDialog = false },
-            title = { Text("Mac Host Settings") },
-            text = {
-                Column {
-                    Text(
-                        "Configure your Mac's IP address:\n• Tailscale IP: 100.99.93.43\n• Local Wi-Fi IP: 10.218.75.9",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = tempIp,
-                        onValueChange = { tempIp = it },
-                        label = { Text("Host IP Address") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.setHostIp(tempIp)
-                    showSettingsDialog = false
-                }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSettingsDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+        AppSettingsDialog(
+            currentIp = hostIp,
+            voiceManager = voiceManager,
+            onDismiss = { showSettingsDialog = false },
+            onSaveIp = { viewModel.setHostIp(it) }
         )
     }
 }
