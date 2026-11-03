@@ -30,9 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -507,56 +512,133 @@ private fun EngineChip(
 }
 
 /**
- * High-tech animated AI energy orb rendered with Jetpack Compose Canvas.
+ * High-tech animated AI character face with expressive eyes, eyebrows, cheeks,
+ * and dynamic mouth articulation that speaks in sync when response is read out.
  */
 @Composable
 fun FuturisticAvatarOrb(
     state: AvatarVisualState,
     rmsLevel: Float
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "orb")
+    val infiniteTransition = rememberInfiniteTransition(label = "avatarAnim")
 
-    // Continuous smooth rotation for orbital rings
+    // Slow continuous rotation for outer orbital rings & celestial aura
     val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
+            animation = tween(10000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "rotation"
     )
 
-    // Breathing pulse for idle & thinking states
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 1.05f,
+    // Gentle breathing pulse for idle & thinking states
+    val breathingPulse by infiniteTransition.animateFloat(
+        initialValue = 0.97f,
+        targetValue = 1.03f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
+            animation = tween(2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
 
+    // Natural periodic eye blink cycle (every 3.8 seconds)
+    val blinkProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(3800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "blink"
+    )
+
+    // Primary speech articulation cycle (talking mouth motion)
+    val speechCycle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(240, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "speechCycle"
+    )
+
+    // Secondary speech harmonic for varied organic syllable shapes
+    val speechHarmonic by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(160, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "speechHarmonic"
+    )
+
+    // Gaze wandering (soft horizontal eye drift while idle)
+    val idleGazeShift by infiniteTransition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "gaze"
+    )
+
+    // Thinking scanner sweep angle
+    val scanAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scan"
+    )
+
     // Dynamic color transition based on state
     val targetPrimaryColor = when (state) {
-        AvatarVisualState.LISTENING -> Color(0xFFFF5252)
-        AvatarVisualState.THINKING -> Color(0xFF00E5FF)
-        AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
-        AvatarVisualState.IDLE -> Color(0xFF7C4DFF)
+        AvatarVisualState.LISTENING -> Color(0xFFFF5252) // Alert Red / Coral
+        AvatarVisualState.THINKING -> Color(0xFF00E5FF)  // Electric Cyan
+        AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)  // Vibrant Emerald Green
+        AvatarVisualState.IDLE -> Color(0xFF7C4DFF)      // Tech Violet
     }
 
     val animatedColor by animateColorAsState(
         targetValue = targetPrimaryColor,
-        animationSpec = tween(500),
+        animationSpec = tween(400),
         label = "orbColor"
     )
 
+    // Eye scale adjustment per state (alert, computing, expressive)
+    val targetEyeScaleY by animateFloatAsState(
+        targetValue = when (state) {
+            AvatarVisualState.LISTENING -> 1.15f + (rmsLevel * 0.25f)
+            AvatarVisualState.THINKING -> 0.88f
+            AvatarVisualState.SPEAKING -> 0.94f
+            AvatarVisualState.IDLE -> 1.0f
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "eyeScaleY"
+    )
+
+    // Natural eye blink scale calculation (smooth 200ms blink)
+    val blinkFactor = if (blinkProgress > 0.93f) {
+        val t = (blinkProgress - 0.93f) / 0.07f
+        val blinkDip = sin(t * Math.PI.toFloat())
+        (1.0f - blinkDip * 0.94f).coerceIn(0.06f, 1.0f)
+    } else {
+        1.0f
+    }
+
     val coreRadiusMultiplier = when (state) {
-        AvatarVisualState.LISTENING -> 1.0f + (rmsLevel * 0.45f)
-        AvatarVisualState.SPEAKING -> 1.0f + (pulse * 0.12f)
-        AvatarVisualState.THINKING -> pulse
-        AvatarVisualState.IDLE -> pulse * 0.98f
+        AvatarVisualState.LISTENING -> 1.0f + (rmsLevel * 0.35f)
+        AvatarVisualState.SPEAKING -> 1.0f + (speechHarmonic * 0.06f)
+        AvatarVisualState.THINKING -> breathingPulse
+        AvatarVisualState.IDLE -> breathingPulse * 0.98f
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -564,7 +646,7 @@ fun FuturisticAvatarOrb(
         val baseRadius = size.minDimension / 3.4f
         val coreRadius = baseRadius * coreRadiusMultiplier
 
-        // Outermost Audio Ripple Ring (Listening only)
+        // 1. Outermost Audio Ripple Ring (Listening only)
         if (state == AvatarVisualState.LISTENING) {
             val rippleRadius = baseRadius * (1.25f + rmsLevel * 0.65f)
             drawCircle(
@@ -575,33 +657,33 @@ fun FuturisticAvatarOrb(
             )
         }
 
-        // Concentric Orbital Rings
+        // 2. Concentric Orbital Rings with floating satellites
         for (i in 1..3) {
-            val ringRadius = baseRadius + (i * 16.dp.toPx())
+            val ringRadius = baseRadius + (i * 15.dp.toPx())
             drawCircle(
-                color = animatedColor.copy(alpha = 0.18f / i),
+                color = animatedColor.copy(alpha = 0.16f / i),
                 radius = ringRadius,
                 center = center,
-                style = Stroke(width = (2.5f - i * 0.5f).dp.toPx())
+                style = Stroke(width = (2.2f - i * 0.4f).dp.toPx())
             )
         }
 
         // Orbiting Particle 1
         val rad1 = Math.toRadians((rotation * 1.5).toDouble())
-        val orbitDist1 = baseRadius + 24.dp.toPx()
+        val orbitDist1 = baseRadius + 22.dp.toPx()
         val moon1 = Offset(
             x = center.x + (orbitDist1 * cos(rad1)).toFloat(),
             y = center.y + (orbitDist1 * sin(rad1)).toFloat()
         )
         drawCircle(
             color = Color.White.copy(alpha = 0.85f),
-            radius = 4.dp.toPx(),
+            radius = 3.5.dp.toPx(),
             center = moon1
         )
 
         // Orbiting Particle 2 (counter-rotation)
         val rad2 = Math.toRadians((-rotation).toDouble())
-        val orbitDist2 = baseRadius + 38.dp.toPx()
+        val orbitDist2 = baseRadius + 35.dp.toPx()
         val moon2 = Offset(
             x = center.x + (orbitDist2 * cos(rad2)).toFloat(),
             y = center.y + (orbitDist2 * sin(rad2)).toFloat()
@@ -612,41 +694,321 @@ fun FuturisticAvatarOrb(
             center = moon2
         )
 
-        // Soft Outer Glow
+        // 3. Soft Ambient Outer Glow
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    animatedColor.copy(alpha = 0.55f),
-                    animatedColor.copy(alpha = 0.15f),
+                    animatedColor.copy(alpha = 0.45f),
+                    animatedColor.copy(alpha = 0.12f),
                     Color.Transparent
                 ),
                 center = center,
-                radius = coreRadius * 1.6f
+                radius = coreRadius * 1.5f
             ),
-            radius = coreRadius * 1.6f,
+            radius = coreRadius * 1.5f,
             center = center
         )
 
-        // High-Tech Energy Orb Core
+        // 4. Glossy Dark Cyber Faceplate / Visor Head
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.95f),
-                    animatedColor,
-                    animatedColor.copy(alpha = 0.8f)
+                    Color(0xFF23184A),
+                    Color(0xFF100A26),
+                    Color(0xFF06030F)
                 ),
-                center = Offset(center.x - coreRadius * 0.25f, center.y - coreRadius * 0.25f),
+                center = Offset(center.x, center.y - coreRadius * 0.2f),
                 radius = coreRadius
             ),
             radius = coreRadius,
             center = center
         )
 
-        // Inner Specular Flare / Hologram Ring
+        // Neon Visor Contour Border
         drawCircle(
-            color = Color.White.copy(alpha = 0.45f),
-            radius = coreRadius * 0.35f,
-            center = Offset(center.x - coreRadius * 0.2f, center.y - coreRadius * 0.2f)
+            color = animatedColor,
+            radius = coreRadius,
+            center = center,
+            style = Stroke(width = 3.dp.toPx())
         )
+
+        // Glossy Specular Reflection Arc on Upper Visor
+        drawArc(
+            color = Color.White.copy(alpha = 0.25f),
+            startAngle = 205f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = Offset(center.x - coreRadius + 6.dp.toPx(), center.y - coreRadius + 6.dp.toPx()),
+            size = Size((coreRadius - 6.dp.toPx()) * 2f, (coreRadius - 6.dp.toPx()) * 2f),
+            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        // 5. Thinking Scanner Sweep Ring (Thinking state only)
+        if (state == AvatarVisualState.THINKING) {
+            drawArc(
+                brush = Brush.sweepGradient(
+                    listOf(
+                        Color.Transparent,
+                        animatedColor.copy(alpha = 0.2f),
+                        animatedColor,
+                        Color.White
+                    ),
+                    center = center
+                ),
+                startAngle = scanAngle,
+                sweepAngle = 80f,
+                useCenter = false,
+                topLeft = Offset(center.x - coreRadius - 3.dp.toPx(), center.y - coreRadius - 3.dp.toPx()),
+                size = Size((coreRadius + 3.dp.toPx()) * 2f, (coreRadius + 3.dp.toPx()) * 2f),
+                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // Compute Dynamic Gaze Offset
+        val gazeX = when (state) {
+            AvatarVisualState.IDLE -> idleGazeShift * 4.5.dp.toPx()
+            AvatarVisualState.THINKING -> 6.dp.toPx()
+            else -> 0f
+        }
+        val gazeY = when (state) {
+            AvatarVisualState.THINKING -> -8.dp.toPx() // Looking up pensively while computing
+            AvatarVisualState.IDLE -> sin(idleGazeShift * 2f) * 2.dp.toPx()
+            else -> 0f
+        }
+
+        // 6. Cyber Cheeks / Energy Accents (pulse when talking)
+        val cheekAlpha = if (state == AvatarVisualState.SPEAKING) {
+            0.5f + (speechHarmonic * 0.45f)
+        } else {
+            0.35f
+        }
+        val cheekY = center.y + coreRadius * 0.12f
+        val leftCheekX = center.x - coreRadius * 0.58f
+        val rightCheekX = center.x + coreRadius * 0.58f
+
+        // Left Cheek Accent
+        drawLine(
+            color = animatedColor.copy(alpha = cheekAlpha),
+            start = Offset(leftCheekX - 5.dp.toPx(), cheekY - 3.dp.toPx()),
+            end = Offset(leftCheekX + 5.dp.toPx(), cheekY + 3.dp.toPx()),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = animatedColor.copy(alpha = cheekAlpha),
+            start = Offset(leftCheekX - 1.dp.toPx(), cheekY - 7.dp.toPx()),
+            end = Offset(leftCheekX + 9.dp.toPx(), cheekY - 1.dp.toPx()),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // Right Cheek Accent
+        drawLine(
+            color = animatedColor.copy(alpha = cheekAlpha),
+            start = Offset(rightCheekX - 5.dp.toPx(), cheekY + 3.dp.toPx()),
+            end = Offset(rightCheekX + 5.dp.toPx(), cheekY - 3.dp.toPx()),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = animatedColor.copy(alpha = cheekAlpha),
+            start = Offset(rightCheekX - 9.dp.toPx(), cheekY - 1.dp.toPx()),
+            end = Offset(rightCheekX + 1.dp.toPx(), cheekY - 7.dp.toPx()),
+            strokeWidth = 2.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // 7. Expressive Digital Eyes
+        val eyeSpacing = coreRadius * 0.35f
+        val eyeCenterY = center.y - coreRadius * 0.14f + gazeY
+        val eyeWidth = coreRadius * 0.25f
+        val baseEyeHeight = coreRadius * 0.35f
+        val effectiveEyeHeight = (baseEyeHeight * targetEyeScaleY * blinkFactor).coerceAtLeast(3.dp.toPx())
+
+        val leftEyeCenter = Offset(center.x - eyeSpacing + gazeX, eyeCenterY)
+        val rightEyeCenter = Offset(center.x + eyeSpacing + gazeX, eyeCenterY)
+        val eyes = listOf(leftEyeCenter, rightEyeCenter)
+
+        eyes.forEachIndexed { index, eye ->
+            val isLeft = index == 0
+
+            // Eyebrow above each eye
+            val browLift = when (state) {
+                AvatarVisualState.THINKING -> if (isLeft) 6.dp.toPx() else -2.dp.toPx()
+                AvatarVisualState.LISTENING -> 4.dp.toPx()
+                AvatarVisualState.SPEAKING -> 3.dp.toPx()
+                else -> 0f
+            }
+            val browTilt = when (state) {
+                AvatarVisualState.THINKING -> if (isLeft) -3.dp.toPx() else 4.dp.toPx()
+                AvatarVisualState.LISTENING -> if (isLeft) 2.dp.toPx() else -2.dp.toPx()
+                AvatarVisualState.SPEAKING -> if (isLeft) 1.dp.toPx() else -1.dp.toPx()
+                else -> 0f
+            }
+            val browY = eye.y - (effectiveEyeHeight / 2f) - 6.dp.toPx() - browLift
+
+            drawLine(
+                color = animatedColor,
+                start = Offset(eye.x - eyeWidth * 0.55f, browY + browTilt),
+                end = Offset(eye.x + eyeWidth * 0.55f, browY - browTilt),
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            // Draw Eye (Slit when blinking, full capsule when open)
+            if (effectiveEyeHeight <= 4.dp.toPx()) {
+                // Closed/Blinking eye slit
+                drawLine(
+                    color = Color.White,
+                    start = Offset(eye.x - eyeWidth * 0.5f, eye.y),
+                    end = Offset(eye.x + eyeWidth * 0.5f, eye.y),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            } else {
+                // Outer Eye Glow
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White,
+                            animatedColor,
+                            animatedColor.copy(alpha = 0.85f)
+                        )
+                    ),
+                    topLeft = Offset(eye.x - eyeWidth / 2f, eye.y - effectiveEyeHeight / 2f),
+                    size = Size(eyeWidth, effectiveEyeHeight),
+                    cornerRadius = CornerRadius(eyeWidth / 2f, eyeWidth / 2f)
+                )
+
+                // Inner Pupil Core
+                val pupilW = eyeWidth * 0.65f
+                val pupilH = effectiveEyeHeight * 0.65f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            animatedColor
+                        )
+                    ),
+                    topLeft = Offset(eye.x - pupilW / 2f, eye.y - pupilH / 2f),
+                    size = Size(pupilW, pupilH),
+                    cornerRadius = CornerRadius(pupilW / 2f, pupilW / 2f)
+                )
+
+                // Specular Glint 1 (large top-right shine)
+                drawCircle(
+                    color = Color.White,
+                    radius = eyeWidth * 0.17f,
+                    center = Offset(eye.x + eyeWidth * 0.16f, eye.y - effectiveEyeHeight * 0.20f)
+                )
+
+                // Specular Glint 2 (small bottom-left shine)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.75f),
+                    radius = eyeWidth * 0.09f,
+                    center = Offset(eye.x - eyeWidth * 0.16f, eye.y + effectiveEyeHeight * 0.18f)
+                )
+            }
+        }
+
+        // 8. Dynamic Animated Mouth
+        val mouthX = center.x + gazeX * 0.35f
+        val mouthY = center.y + coreRadius * 0.38f
+
+        when (state) {
+            AvatarVisualState.SPEAKING -> {
+                // ACTIVE TALKING MOUTH ANIMATION (Synchronized with speech response)
+                val speechMouthOpen = (speechCycle * 0.65f + speechHarmonic * 0.35f).coerceIn(0.1f, 1.0f)
+                val mouthW = coreRadius * (0.34f + speechMouthOpen * 0.18f)
+                val mouthH = coreRadius * (0.10f + speechMouthOpen * 0.34f)
+                val corner = mouthH / 2f
+
+                // Dark Mouth Cavity
+                drawRoundRect(
+                    color = Color(0xFF140A28),
+                    topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
+                    size = Size(mouthW, mouthH),
+                    cornerRadius = CornerRadius(corner, corner)
+                )
+
+                // Glowing Neon Mouth Rim
+                drawRoundRect(
+                    color = animatedColor,
+                    topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
+                    size = Size(mouthW, mouthH),
+                    cornerRadius = CornerRadius(corner, corner),
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+
+                // Dynamic Audio Synthesizer Bars inside mouth cavity
+                val barSpacing = mouthW * 0.22f
+                for (i in -1..1) {
+                    val barX = mouthX + (i * barSpacing)
+                    val barWave = sin(speechHarmonic * 10f + (i * 1.8f)) * 0.5f + 0.5f
+                    val barH = (mouthH * 0.65f * barWave).coerceAtLeast(3.dp.toPx())
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.9f),
+                        start = Offset(barX, mouthY - barH / 2f),
+                        end = Offset(barX, mouthY + barH / 2f),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            AvatarVisualState.LISTENING -> {
+                // Attentive listening mouth (pulses with incoming voice volume)
+                val listenW = coreRadius * (0.16f + rmsLevel * 0.14f)
+                val listenH = coreRadius * (0.12f + rmsLevel * 0.22f)
+                val corner = listenH / 2f
+
+                drawRoundRect(
+                    color = Color(0xFF1A080E),
+                    topLeft = Offset(mouthX - listenW / 2f, mouthY - listenH / 2f),
+                    size = Size(listenW, listenH),
+                    cornerRadius = CornerRadius(corner, corner)
+                )
+                drawRoundRect(
+                    color = animatedColor,
+                    topLeft = Offset(mouthX - listenW / 2f, mouthY - listenH / 2f),
+                    size = Size(listenW, listenH),
+                    cornerRadius = CornerRadius(corner, corner),
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+            }
+
+            AvatarVisualState.THINKING -> {
+                // Curious thinking wavy mouth line
+                val halfW = coreRadius * 0.16f
+                val thinkPath = Path().apply {
+                    moveTo(mouthX - halfW, mouthY)
+                    quadraticTo(mouthX, mouthY - 3.dp.toPx(), mouthX + halfW, mouthY)
+                }
+                drawPath(
+                    path = thinkPath,
+                    color = animatedColor,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            AvatarVisualState.IDLE -> {
+                // Friendly Cyber Smile Line
+                val halfW = coreRadius * 0.19f
+                val smilePath = Path().apply {
+                    moveTo(mouthX - halfW, mouthY - 2.dp.toPx())
+                    quadraticTo(
+                        mouthX,
+                        mouthY + coreRadius * 0.08f,
+                        mouthX + halfW,
+                        mouthY - 2.dp.toPx()
+                    )
+                }
+                drawPath(
+                    path = smilePath,
+                    color = animatedColor,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
     }
 }
