@@ -110,11 +110,14 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(400, 'Missing prompt')
                 return
 
-            # Determine command
-            if shutil.which('claude'):
-                cmd = ['claude', '-p', prompt]
-            else:
-                cmd = ['npx', '@anthropic-ai/claude-code', '-p', prompt]
+            # Determine command and setup 100% local Ollama environment for Claude Code
+            claude_bin = shutil.which('claude') or '/Users/shahar/.local/bin/claude'
+            cmd = [claude_bin, '-p', prompt, '--dangerously-skip-permissions']
+
+            env = os.environ.copy()
+            env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:4000"
+            env["ANTHROPIC_API_KEY"] = "sk-ollama-local"
+            env["PATH"] = f"/Users/shahar/.local/bin:{env.get('PATH', '')}"
 
             # Start streaming response via Server-Sent Events (SSE)
             self.send_response(200)
@@ -133,6 +136,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 process = subprocess.Popen(
                     cmd,
                     cwd=workspace,
+                    env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,

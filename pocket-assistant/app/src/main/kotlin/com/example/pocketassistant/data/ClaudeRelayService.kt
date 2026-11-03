@@ -44,6 +44,7 @@ class ClaudeRelayService {
             json(jsonParser)
         }
         install(HttpTimeout) {
+            connectTimeoutMillis = 30_000
             requestTimeoutMillis = 300_000 // 5 minutes for agentic coding tasks
             socketTimeoutMillis = 300_000
         }
