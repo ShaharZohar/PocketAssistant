@@ -112,3 +112,4 @@ Once the revised code meets high standards:
 1. Write or edit the file in the project workspace (`write_file` or `edit_file`).
 2. Run project tests or linters (`run_command`).
 3. Report the result transparently to the user, highlighting the local model's authorship and Gemini's review notes.
+

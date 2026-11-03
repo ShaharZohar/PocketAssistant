@@ -1,0 +1,94 @@
+package com.assistant.app.data
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readUTF8Line
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class ChatMessage(
+    val role: String, // "system", "user", "assistant"
+    val content: String
+)
+
+@Serializable
+data class OllamaChatRequest(
+    val model: String,
+    val messages: List<ChatMessage>,
+    val stream: Boolean = true
+)
+
+@Serializable
+data class OllamaStreamChunk(
+    val model: String = "",
+    val message: ChatMessage? = null,
+    val done: Boolean = false
+)
+
+class OllamaService {
+
+    private val jsonParser = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    private val client = HttpClient(OkHttp) {
+        install(ContentNegotiation) {
+            json(jsonParser)
+        }
+        install(HttpTimeout) {
+            requestTimeoutMillis = 60_000
+            socketTimeoutMillis = 60_000
+        }
+    }
+
+    /**
+     * Streams token chunks in real-time from Ollama running on your Mac host over Wi-Fi LAN.
+     */
+    fun streamChat(
+        hostIp: String,
+        port: Int = 11434,
+        model: String = "qwen2.5:7b",
+        history: List<ChatMessage>
+    ): Flow<String> = flow {
+        val url = "http://$hostIp:$port/api/chat"
+        val requestBody = OllamaChatRequest(
+            model = model,
+            messages = history,
+            stream = true
+        )
+
+        client.preparePost(url) {
+            contentType(ContentType.Application.Json)
+            setBody(requestBody)
+        }.execute { response ->
+            val channel: ByteReadChannel = response.body()
+            while (!channel.isClosedForRead) {
+                val line = channel.readUTF8Line() ?: break
+                if (line.isBlank()) continue
+
+                try {
+                    val chunk = jsonParser.decodeFromString<OllamaStreamChunk>(line)
+                    val token = chunk.message?.content
+                    if (!token.isNullOrEmpty()) {
+                        emit(token)
+                    }
+                    if (chunk.done) break
+                } catch (e: Exception) {
+                    // Ignore non-json boundary lines or keep-alives
+                }
+            }
+        }
+    }
+}
