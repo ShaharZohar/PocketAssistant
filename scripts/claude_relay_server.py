@@ -122,11 +122,34 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error": "Endpoint Not Found"}')
 
+def get_tailscale_ip():
+    """Detects Tailscale 100.x.y.z IP address if available."""
+    try:
+        res = subprocess.run(['tailscale', 'ip', '-4'], capture_output=True, text=True, timeout=2)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except Exception:
+        pass
+    # Fallback to scanning network interfaces for 100.x.x.x
+    try:
+        import socket
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            ip = info[4][0]
+            if ip.startswith('100.'):
+                return ip
+    except Exception:
+        pass
+    return None
+
 def run_server():
     socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer((HOST, PORT), ClaudeRelayHandler) as httpd:
-        print(f"🚀 Claude Relay Server active on http://{HOST}:{PORT}")
-        print(f"👉 Mobile devices can connect via your Mac's LAN IP (e.g. http://192.168.x.x:{PORT})")
+        ts_ip = get_tailscale_ip()
+        print(f"🚀 Claude Relay Server active on port {PORT}")
+        if ts_ip:
+            print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT} (Enter this in your Android App!)")
+        else:
+            print(f"👉 Connect via Mac's LAN IP (e.g. http://192.168.x.x:{PORT}) or Tailscale IP")
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
@@ -134,3 +157,4 @@ def run_server():
 
 if __name__ == '__main__':
     run_server()
+

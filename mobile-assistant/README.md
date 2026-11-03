@@ -1,48 +1,56 @@
-# Pocket AI Assistant (Android Kotlin)
+# Pocket AI Assistant (Android Kotlin) with Tailscale & Voice Refinements
 
-An Android Voice & Text Personal Assistant written in **Kotlin (Jetpack Compose)** that connects to:
-1. **Local Ollama Models** on your Mac (`qwen2.5:7b` / `gemma4:31b`) for fast conversational chat.
+An Android Voice & Text Personal Assistant written in **Kotlin (Jetpack Compose)** that connects securely anywhere in the world using **Tailscale** to:
+1. **Local Ollama Models** on your Mac (`qwen2.5:7b` / `gemma4:31b`) for sub-second streaming conversational voice chat.
 2. **Claude Code CLI** on your Mac for executing autonomous coding tasks and terminal loops from your phone.
 
 ---
 
-## 🚀 Setup & Running Guide
+## 🔒 1. Tailscale Setup (Connect from Anywhere on 4G/5G)
 
-### Step 1: Prepare Your Mac Host
-1. **Enable Ollama LAN Access**:
-   By default, Ollama binds to `127.0.0.1`. Allow your phone to reach Ollama over Wi-Fi:
+Tailscale creates an end-to-end encrypted WireGuard mesh between your Mac and your Android phone:
+
+1. **Install Tailscale on your Mac**:
+   - Download from [tailscale.com/download](https://tailscale.com/download) or `brew install tailscale`.
+   - Sign in and note your Mac's Tailscale IP (starts with `100.x.y.z`).
+2. **Install Tailscale on your Android Phone**:
+   - Install **Tailscale** from Google Play Store.
+   - Sign in to the same account and toggle VPN **ON**.
+3. **Start Host Services on Mac**:
    ```bash
+   # Bind Ollama to all interfaces (including Tailscale 100.x.y.z):
    OLLAMA_HOST=0.0.0.0:11434 ollama serve
-   ```
-2. **Start the Claude Code Relay Daemon**:
-   In your workspace root, start the lightweight bridge server:
-   ```bash
+
+   # Start the Claude Code Relay Daemon:
    python3 scripts/claude_relay_server.py
    ```
-   Note your Mac's LAN IP (e.g. `192.168.1.50` or Tailscale IP).
+   The relay server will automatically detect and print your Tailscale address:
+   `🔒 Tailscale IP Detected: http://100.x.y.z:8765`
+
+4. **In the Android App**:
+   - Tap ⚙️ **Settings** and enter your Mac's `100.x.y.z` IP.
+   - You can now talk to your local models and Claude Code from home, office, or mobile data!
 
 ---
 
-### Step 2: Open and Run the Android App
-1. Open **Android Studio**.
-2. Select **Open** and select the `mobile-assistant/` folder.
-3. Sync Gradle and run the app on your physical Android device or emulator.
-4. In the app:
-   - Tap the ⚙️ **Settings** icon in the top bar.
-   - Enter your Mac's LAN IP (e.g., `192.168.1.50`).
+## 🎙️ 2. Refined Voice Features
 
----
+### ⚡ 1. Low-Latency Streaming Speech
+- As tokens stream from Ollama, words are accumulated into sentence chunks (`.`, `?`, `!`, `\n`).
+- The Android `TextToSpeech` engine begins speaking the first sentence within **~300–400ms**, even while the model is still generating the rest of the response.
 
-## 🎙️ How to Interact
+### 🛑 2. Barge-In (Instant Interruption)
+- If the assistant is speaking and you want to stop it or ask a follow-up:
+  - Simply start talking or tap the screen / mic.
+  - The TTS audio instantly cuts off (`tts.stop()`), sentence queue clears, and speech recognition takes over immediately.
 
-### Conversational Mode (Ollama)
-- Tap the microphone button or type a question:
-  - *"What is a Kotlin StateFlow?"*
-  - *"Summarize the current project architecture."*
-- Ollama streams tokens instantly, and the app speaks the reply out loud as it arrives.
+### 🔄 3. Continuous Hands-Free Mode (Turn-Taking)
+- Toggle the 👂 **Hands-free icon** in the top bar.
+- When enabled, as soon as the assistant finishes answering, the microphone automatically arms itself after a 400ms pause.
+- You can hold an entire back-and-forth conversational session without touching the screen once.
 
-### Coding & Agentic Tasks (Claude Code)
-- Switch the pill to **⚡ Claude Code**, or start your prompt with *"Claude, ..."*:
-  - *"Claude, run the test suite and fix failing tests in auth"*
-  - *"Claude, scaffold a user profile screen in Compose"*
-- The app displays real-time streaming terminal logs directly on your phone!
+### 📊 4. Real-Time Waveform Visualizer
+- The animated waveform dynamically adjusts its bar heights to your actual voice loudness using normalized RMS audio levels from `SpeechRecognizer.onRmsChanged`.
+
+### 📳 5. Haptic Feedback
+- Subtle tactile click feedback when the microphone opens and closes so you know exactly when to speak without watching the screen.
