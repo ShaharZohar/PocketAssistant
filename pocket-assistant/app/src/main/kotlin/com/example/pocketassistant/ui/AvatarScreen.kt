@@ -68,6 +68,7 @@ fun AvatarScreen(
     val hostIp by viewModel.hostIp.collectAsState()
     val engineMode by viewModel.avatarEngineMode.collectAsState()
     val alerts by viewModel.systemAlerts.collectAsState()
+    val avatarEmotion by viewModel.avatarEmotion.collectAsState()
 
     var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -338,6 +339,8 @@ fun AvatarScreen(
             ) {
                 FuturisticAvatarOrb(
                     state = effectiveState,
+                    emotion = avatarEmotion,
+                    isClaude = activeAgent == "Claude",
                     rmsLevel = rmsLevel
                 )
             }
@@ -513,12 +516,15 @@ private fun EngineChip(
 
 /**
  * High-tech animated AI character face with expressive eyes, eyebrows, cheeks,
- * and dynamic mouth articulation that speaks in sync when response is read out.
+ * dynamic talking mouth articulation, and emotional reactions (happy, angry, curious, neutral).
+ * When Claude Code is active, renders a sleek, minimalist tech terminal visor without heavy facial motions.
  */
 @Composable
 fun FuturisticAvatarOrb(
     state: AvatarVisualState,
-    rmsLevel: Float
+    emotion: AvatarEmotion = AvatarEmotion.NEUTRAL,
+    isClaude: Boolean = false,
+    rmsLevel: Float = 0f
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "avatarAnim")
 
@@ -560,7 +566,7 @@ fun FuturisticAvatarOrb(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(240, easing = FastOutSlowInEasing),
+            animation = tween(230, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "speechCycle"
@@ -571,10 +577,21 @@ fun FuturisticAvatarOrb(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(160, easing = LinearEasing),
+            animation = tween(150, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "speechHarmonic"
+    )
+
+    // Listening soundwave ripple expansion pulse
+    val listeningPulse by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "listeningPulse"
     )
 
     // Gaze wandering (soft horizontal eye drift while idle)
@@ -599,12 +616,26 @@ fun FuturisticAvatarOrb(
         label = "scan"
     )
 
-    // Dynamic color transition based on state
-    val targetPrimaryColor = when (state) {
-        AvatarVisualState.LISTENING -> Color(0xFFFF5252) // Alert Red / Coral
-        AvatarVisualState.THINKING -> Color(0xFF00E5FF)  // Electric Cyan
-        AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)  // Vibrant Emerald Green
-        AvatarVisualState.IDLE -> Color(0xFF7C4DFF)      // Tech Violet
+    // Dynamic color transition based on state & emotional sentiment
+    val targetPrimaryColor = when {
+        isClaude -> when (state) {
+            AvatarVisualState.THINKING, AvatarVisualState.SPEAKING -> Color(0xFF00FF7F) // Emerald terminal
+            else -> Color(0xFF3D5AFE) // Sleek Indigo
+        }
+        state == AvatarVisualState.LISTENING -> Color(0xFFFF5252) // Neon Red / Coral
+        state == AvatarVisualState.THINKING -> Color(0xFF00E5FF)  // Electric Cyan
+        state == AvatarVisualState.SPEAKING -> when (emotion) {
+            AvatarEmotion.HAPPY -> Color(0xFF00E676)   // Warm Sunny Mint
+            AvatarEmotion.ANGRY -> Color(0xFFFF3D00)   // Fiery Amber Crimson
+            AvatarEmotion.CURIOUS -> Color(0xFF00E5FF) // Electric Cyan
+            AvatarEmotion.NEUTRAL -> Color(0xFF00FF7F) // Vibrant Emerald Green
+        }
+        else -> when (emotion) {
+            AvatarEmotion.HAPPY -> Color(0xFF8E24AA)   // Cheerful Violet
+            AvatarEmotion.ANGRY -> Color(0xFFD32F2F)   // Stern Crimson
+            AvatarEmotion.CURIOUS -> Color(0xFF5C6BC0) // Inquisitive Indigo
+            AvatarEmotion.NEUTRAL -> Color(0xFF7C4DFF) // Tech Violet
+        }
     }
 
     val animatedColor by animateColorAsState(
@@ -613,20 +644,25 @@ fun FuturisticAvatarOrb(
         label = "orbColor"
     )
 
-    // Eye scale adjustment per state (alert, computing, expressive)
+    // Eye scale adjustment per state & emotion (focused, squinted, alert)
     val targetEyeScaleY by animateFloatAsState(
-        targetValue = when (state) {
-            AvatarVisualState.LISTENING -> 1.15f + (rmsLevel * 0.25f)
-            AvatarVisualState.THINKING -> 0.88f
-            AvatarVisualState.SPEAKING -> 0.94f
-            AvatarVisualState.IDLE -> 1.0f
+        targetValue = when {
+            isClaude -> 1.0f
+            emotion == AvatarEmotion.ANGRY -> 0.72f // Focused, narrowed eyes
+            state == AvatarVisualState.LISTENING -> 1.15f // Alert, attentive eyes
+            state == AvatarVisualState.THINKING -> 0.88f
+            state == AvatarVisualState.SPEAKING -> when (emotion) {
+                AvatarEmotion.HAPPY -> 0.80f // Cheerful squint
+                else -> 0.94f
+            }
+            else -> 1.0f
         },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "eyeScaleY"
     )
 
     // Natural eye blink scale calculation (smooth 200ms blink)
-    val blinkFactor = if (blinkProgress > 0.93f) {
+    val blinkFactor = if (blinkProgress > 0.93f && !isClaude) {
         val t = (blinkProgress - 0.93f) / 0.07f
         val blinkDip = sin(t * Math.PI.toFloat())
         (1.0f - blinkDip * 0.94f).coerceIn(0.06f, 1.0f)
@@ -635,8 +671,8 @@ fun FuturisticAvatarOrb(
     }
 
     val coreRadiusMultiplier = when (state) {
-        AvatarVisualState.LISTENING -> 1.0f + (rmsLevel * 0.35f)
-        AvatarVisualState.SPEAKING -> 1.0f + (speechHarmonic * 0.06f)
+        AvatarVisualState.LISTENING -> 1.0f + (rmsLevel * 0.30f)
+        AvatarVisualState.SPEAKING -> 1.0f + (speechHarmonic * 0.05f)
         AvatarVisualState.THINKING -> breathingPulse
         AvatarVisualState.IDLE -> breathingPulse * 0.98f
     }
@@ -743,6 +779,33 @@ fun FuturisticAvatarOrb(
             style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
         )
 
+        // CLAUDE CODE MODE: Minimalist, lightweight developer terminal visor
+        if (isClaude) {
+            val beamHalfW = coreRadius * 0.45f
+            // Central terminal horizon beam
+            drawLine(
+                color = animatedColor.copy(alpha = 0.85f),
+                start = Offset(center.x - beamHalfW, center.y),
+                end = Offset(center.x + beamHalfW, center.y),
+                strokeWidth = 2.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Center glowing terminal status node
+            val pulseRadius = 5.dp.toPx() * (if (state == AvatarVisualState.THINKING || state == AvatarVisualState.SPEAKING) breathingPulse else 1f)
+            drawCircle(
+                color = Color.White,
+                radius = pulseRadius,
+                center = center
+            )
+            drawCircle(
+                color = animatedColor,
+                radius = pulseRadius * 1.8f,
+                center = center,
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+            return@Canvas
+        }
+
         // 5. Thinking Scanner Sweep Ring (Thinking state only)
         if (state == AvatarVisualState.THINKING) {
             drawArc(
@@ -764,6 +827,52 @@ fun FuturisticAvatarOrb(
             )
         }
 
+        // 6. LISTENING ANIMATION: Soundwave arcs rippling from cyber ear nodes
+        if (state == AvatarVisualState.LISTENING) {
+            // Cyber ear nodes
+            drawCircle(
+                color = animatedColor,
+                radius = 4.5.dp.toPx(),
+                center = Offset(center.x - coreRadius, center.y)
+            )
+            drawCircle(
+                color = animatedColor,
+                radius = 4.5.dp.toPx(),
+                center = Offset(center.x + coreRadius, center.y)
+            )
+
+            // Dynamic soundwave bracket arcs rippling outward
+            for (i in 0..2) {
+                val waveOffset = (listeningPulse + i * 0.33f) % 1.0f
+                val waveDist = 8.dp.toPx() + waveOffset * 24.dp.toPx()
+                val waveAlpha = (1.0f - waveOffset) * (0.35f + rmsLevel * 0.65f)
+                val arcH = 24.dp.toPx() + waveOffset * 16.dp.toPx()
+                val arcW = 10.dp.toPx() + waveOffset * 8.dp.toPx()
+
+                // Left ear soundwave arc )
+                drawArc(
+                    color = animatedColor.copy(alpha = waveAlpha),
+                    startAngle = 110f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - coreRadius - waveDist - arcW, center.y - arcH / 2f),
+                    size = Size(arcW * 2f, arcH),
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Right ear soundwave arc (
+                drawArc(
+                    color = animatedColor.copy(alpha = waveAlpha),
+                    startAngle = 290f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(center.x + coreRadius + waveDist - arcW, center.y - arcH / 2f),
+                    size = Size(arcW * 2f, arcH),
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
         // Compute Dynamic Gaze Offset
         val gazeX = when (state) {
             AvatarVisualState.IDLE -> idleGazeShift * 4.5.dp.toPx()
@@ -771,16 +880,17 @@ fun FuturisticAvatarOrb(
             else -> 0f
         }
         val gazeY = when (state) {
-            AvatarVisualState.THINKING -> -8.dp.toPx() // Looking up pensively while computing
+            AvatarVisualState.THINKING -> -8.dp.toPx() // Looking up thoughtfully while computing
             AvatarVisualState.IDLE -> sin(idleGazeShift * 2f) * 2.dp.toPx()
             else -> 0f
         }
 
-        // 6. Cyber Cheeks / Energy Accents (pulse when talking)
-        val cheekAlpha = if (state == AvatarVisualState.SPEAKING) {
-            0.5f + (speechHarmonic * 0.45f)
-        } else {
-            0.35f
+        // 7. Cyber Cheeks / Energy Accents (pulse when talking, blush when happy)
+        val cheekAlpha = when {
+            state == AvatarVisualState.SPEAKING -> 0.5f + (speechHarmonic * 0.45f)
+            emotion == AvatarEmotion.HAPPY -> 0.65f
+            emotion == AvatarEmotion.ANGRY -> 0.6f
+            else -> 0.35f
         }
         val cheekY = center.y + coreRadius * 0.12f
         val leftCheekX = center.x - coreRadius * 0.58f
@@ -818,7 +928,7 @@ fun FuturisticAvatarOrb(
             cap = StrokeCap.Round
         )
 
-        // 7. Expressive Digital Eyes
+        // 8. Expressive Digital Eyes & Emotional Eyebrows
         val eyeSpacing = coreRadius * 0.35f
         val eyeCenterY = center.y - coreRadius * 0.14f + gazeY
         val eyeWidth = coreRadius * 0.25f
@@ -832,17 +942,20 @@ fun FuturisticAvatarOrb(
         eyes.forEachIndexed { index, eye ->
             val isLeft = index == 0
 
-            // Eyebrow above each eye
-            val browLift = when (state) {
-                AvatarVisualState.THINKING -> if (isLeft) 6.dp.toPx() else -2.dp.toPx()
-                AvatarVisualState.LISTENING -> 4.dp.toPx()
-                AvatarVisualState.SPEAKING -> 3.dp.toPx()
+            // Eyebrow emotional lift & tilt (angry: furrowed inward \ /, happy: arched ^ ^, curious: one raised)
+            val browLift = when {
+                emotion == AvatarEmotion.ANGRY -> -2.dp.toPx()
+                emotion == AvatarEmotion.HAPPY -> 5.dp.toPx()
+                state == AvatarVisualState.THINKING -> if (isLeft) 7.dp.toPx() else -2.dp.toPx()
+                emotion == AvatarEmotion.CURIOUS -> if (isLeft) 6.dp.toPx() else -1.dp.toPx()
+                state == AvatarVisualState.LISTENING -> 4.dp.toPx()
+                state == AvatarVisualState.SPEAKING -> 3.dp.toPx()
                 else -> 0f
             }
-            val browTilt = when (state) {
-                AvatarVisualState.THINKING -> if (isLeft) -3.dp.toPx() else 4.dp.toPx()
-                AvatarVisualState.LISTENING -> if (isLeft) 2.dp.toPx() else -2.dp.toPx()
-                AvatarVisualState.SPEAKING -> if (isLeft) 1.dp.toPx() else -1.dp.toPx()
+            val browTilt = when {
+                emotion == AvatarEmotion.ANGRY -> if (isLeft) -5.dp.toPx() else 5.dp.toPx() // Stern furrow \ /
+                emotion == AvatarEmotion.HAPPY -> if (isLeft) 2.dp.toPx() else -2.dp.toPx() // Cheerful ^ ^
+                state == AvatarVisualState.THINKING -> if (isLeft) -3.dp.toPx() else 4.dp.toPx()
                 else -> 0f
             }
             val browY = eye.y - (effectiveEyeHeight / 2f) - 6.dp.toPx() - browLift
@@ -911,27 +1024,27 @@ fun FuturisticAvatarOrb(
             }
         }
 
-        // 8. Dynamic Animated Mouth
+        // 9. Mouth: Articulates dynamically when speaking (NO white lines); remains calm & still when listening
         val mouthX = center.x + gazeX * 0.35f
         val mouthY = center.y + coreRadius * 0.38f
 
         when (state) {
             AvatarVisualState.SPEAKING -> {
-                // ACTIVE TALKING MOUTH ANIMATION (Synchronized with speech response)
-                val speechMouthOpen = (speechCycle * 0.65f + speechHarmonic * 0.35f).coerceIn(0.1f, 1.0f)
-                val mouthW = coreRadius * (0.34f + speechMouthOpen * 0.18f)
-                val mouthH = coreRadius * (0.10f + speechMouthOpen * 0.34f)
+                // ACTIVE TALKING MOUTH ANIMATION (Smooth syllable phoneme articulation)
+                val speechMouthOpen = (speechCycle * 0.65f + speechHarmonic * 0.35f).coerceIn(0.12f, 1.0f)
+                val mouthW = coreRadius * (0.32f + speechMouthOpen * 0.16f)
+                val mouthH = coreRadius * (0.09f + speechMouthOpen * 0.30f)
                 val corner = mouthH / 2f
 
-                // Dark Mouth Cavity
+                // Clean dark mouth cavity
                 drawRoundRect(
-                    color = Color(0xFF140A28),
+                    color = Color(0xFF140A26),
                     topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
                     size = Size(mouthW, mouthH),
                     cornerRadius = CornerRadius(corner, corner)
                 )
 
-                // Glowing Neon Mouth Rim
+                // Glowing neon mouth rim
                 drawRoundRect(
                     color = animatedColor,
                     topLeft = Offset(mouthX - mouthW / 2f, mouthY - mouthH / 2f),
@@ -940,40 +1053,38 @@ fun FuturisticAvatarOrb(
                     style = Stroke(width = 2.5.dp.toPx())
                 )
 
-                // Dynamic Audio Synthesizer Bars inside mouth cavity
-                val barSpacing = mouthW * 0.22f
-                for (i in -1..1) {
-                    val barX = mouthX + (i * barSpacing)
-                    val barWave = sin(speechHarmonic * 10f + (i * 1.8f)) * 0.5f + 0.5f
-                    val barH = (mouthH * 0.65f * barWave).coerceAtLeast(3.dp.toPx())
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.9f),
-                        start = Offset(barX, mouthY - barH / 2f),
-                        end = Offset(barX, mouthY + barH / 2f),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
+                // Clean soft inner tongue/accent curve at bottom (no white lines/stripes)
+                val tongueW = mouthW * 0.65f
+                val tongueH = mouthH * 0.45f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            animatedColor.copy(alpha = 0.25f),
+                            animatedColor.copy(alpha = 0.65f)
+                        )
+                    ),
+                    topLeft = Offset(mouthX - tongueW / 2f, mouthY + mouthH / 2f - tongueH),
+                    size = Size(tongueW, tongueH),
+                    cornerRadius = CornerRadius(tongueW / 2f, tongueH)
+                )
             }
 
             AvatarVisualState.LISTENING -> {
-                // Attentive listening mouth (pulses with incoming voice volume)
-                val listenW = coreRadius * (0.16f + rmsLevel * 0.14f)
-                val listenH = coreRadius * (0.12f + rmsLevel * 0.22f)
-                val corner = listenH / 2f
-
-                drawRoundRect(
-                    color = Color(0xFF1A080E),
-                    topLeft = Offset(mouthX - listenW / 2f, mouthY - listenH / 2f),
-                    size = Size(listenW, listenH),
-                    cornerRadius = CornerRadius(corner, corner)
-                )
-                drawRoundRect(
+                // WHILE LISTENING: Mouth does NOT open or move - stays calm and still!
+                val halfW = coreRadius * 0.18f
+                val smilePath = Path().apply {
+                    moveTo(mouthX - halfW, mouthY - 1.dp.toPx())
+                    quadraticTo(
+                        mouthX,
+                        mouthY + coreRadius * 0.06f,
+                        mouthX + halfW,
+                        mouthY - 1.dp.toPx()
+                    )
+                }
+                drawPath(
+                    path = smilePath,
                     color = animatedColor,
-                    topLeft = Offset(mouthX - listenW / 2f, mouthY - listenH / 2f),
-                    size = Size(listenW, listenH),
-                    cornerRadius = CornerRadius(corner, corner),
-                    style = Stroke(width = 2.5.dp.toPx())
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
 
@@ -992,16 +1103,44 @@ fun FuturisticAvatarOrb(
             }
 
             AvatarVisualState.IDLE -> {
-                // Friendly Cyber Smile Line
-                val halfW = coreRadius * 0.19f
+                // Closed mouth reflecting current emotion
+                val halfW = when (emotion) {
+                    AvatarEmotion.HAPPY -> coreRadius * 0.22f
+                    else -> coreRadius * 0.19f
+                }
                 val smilePath = Path().apply {
-                    moveTo(mouthX - halfW, mouthY - 2.dp.toPx())
-                    quadraticTo(
-                        mouthX,
-                        mouthY + coreRadius * 0.08f,
-                        mouthX + halfW,
-                        mouthY - 2.dp.toPx()
-                    )
+                    when (emotion) {
+                        AvatarEmotion.ANGRY -> {
+                            // Firm, stern downturned line ◠
+                            moveTo(mouthX - halfW, mouthY + 3.dp.toPx())
+                            quadraticTo(
+                                mouthX,
+                                mouthY - 3.dp.toPx(),
+                                mouthX + halfW,
+                                mouthY + 3.dp.toPx()
+                            )
+                        }
+                        AvatarEmotion.HAPPY -> {
+                            // Wide, cheerful happy smile ◡
+                            moveTo(mouthX - halfW, mouthY - 3.dp.toPx())
+                            quadraticTo(
+                                mouthX,
+                                mouthY + coreRadius * 0.10f,
+                                mouthX + halfW,
+                                mouthY - 3.dp.toPx()
+                            )
+                        }
+                        else -> {
+                            // Friendly, calm cyber smile
+                            moveTo(mouthX - halfW, mouthY - 2.dp.toPx())
+                            quadraticTo(
+                                mouthX,
+                                mouthY + coreRadius * 0.08f,
+                                mouthX + halfW,
+                                mouthY - 2.dp.toPx()
+                            )
+                        }
+                    }
                 }
                 drawPath(
                     path = smilePath,

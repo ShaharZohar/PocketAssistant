@@ -35,6 +35,13 @@ enum class AvatarVisualState {
     SPEAKING
 }
 
+enum class AvatarEmotion {
+    NEUTRAL,
+    HAPPY,
+    ANGRY,
+    CURIOUS
+}
+
 data class SystemAlert(
     val id: String = UUID.randomUUID().toString(),
     val timestamp: String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
@@ -72,6 +79,9 @@ class AssistantViewModel(
     // Avatar state
     private val _avatarVisualState = MutableStateFlow(AvatarVisualState.IDLE)
     val avatarVisualState: StateFlow<AvatarVisualState> = _avatarVisualState.asStateFlow()
+
+    private val _avatarEmotion = MutableStateFlow(AvatarEmotion.NEUTRAL)
+    val avatarEmotion: StateFlow<AvatarEmotion> = _avatarEmotion.asStateFlow()
 
     private val _avatarLastSpoken = MutableStateFlow("Hello! Tap the orb or speak to ask anything or give me a coding task.")
     val avatarLastSpoken: StateFlow<String> = _avatarLastSpoken.asStateFlow()
@@ -130,6 +140,33 @@ class AssistantViewModel(
     }
 
     /**
+     * Detects emotional sentiment from the response content to drive dynamic face motions.
+     */
+    fun detectEmotion(text: String): AvatarEmotion {
+        val lower = text.lowercase()
+        val angryKeywords = listOf(
+            "error", "fail", "failed", "danger", "warning", "wrong", "cannot",
+            "unable", "bug", "broken", "annoying", "hate", "angry", "bad", "terrible", "awful"
+        )
+        val happyKeywords = listOf(
+            "haha", "joke", "funny", "laugh", "happy", "great", "awesome",
+            "cool", "wonderful", "excellent", "glad", "enjoy", "love", "smile",
+            "yay", "hooray", "perfect", "delighted", "super", "brilliant", "cheers"
+        )
+        val curiousKeywords = listOf(
+            "why", "how", "what if", "wonder", "curious", "mystery", "puzzle",
+            "interesting", "fascinating", "unusual"
+        )
+
+        return when {
+            angryKeywords.any { lower.contains(it) } -> AvatarEmotion.ANGRY
+            happyKeywords.any { lower.contains(it) } -> AvatarEmotion.HAPPY
+            curiousKeywords.any { lower.contains(it) } || text.count { it == '?' } >= 1 -> AvatarEmotion.CURIOUS
+            else -> AvatarEmotion.NEUTRAL
+        }
+    }
+
+    /**
      * Halts/pauses any ongoing generation and clears state so the user can send a new message.
      */
     fun cancelCurrentTask(voiceManager: VoiceManager? = null) {
@@ -140,6 +177,7 @@ class AssistantViewModel(
         _isProcessing.value = false
         _thinkingStatus.value = ""
         _avatarVisualState.value = AvatarVisualState.IDLE
+        _avatarEmotion.value = AvatarEmotion.NEUTRAL
     }
 
     fun submitPrompt(prompt: String, voiceManager: VoiceManager? = null, isAvatarMode: Boolean = false) {
@@ -166,6 +204,7 @@ class AssistantViewModel(
         _isProcessing.value = true
         _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Ollama is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
+        _avatarEmotion.value = if (prompt.contains("?")) AvatarEmotion.CURIOUS else AvatarEmotion.NEUTRAL
 
         currentExecutionJob = viewModelScope.launch {
             try {
@@ -200,6 +239,7 @@ class AssistantViewModel(
                 assistantReply += token
                 _avatarVisualState.value = AvatarVisualState.SPEAKING
                 _avatarLastSpoken.value = assistantReply
+                _avatarEmotion.value = detectEmotion(assistantReply)
                 voiceManager?.feedTokenToSpeech(token)
 
                 val updatedList = _messages.value.toMutableList()
