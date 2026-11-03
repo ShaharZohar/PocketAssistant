@@ -1,0 +1,97 @@
+# Tri-Brain Hybrid Workspace
+
+A production-grade, multi-agent development environment that unifies:
+1. **Google Antigravity (Gemini)** — Lead System Architect, Multi-file Context, IDE GUI & Visual Diffs.
+2. **Claude Code (Anthropic CLI)** — Terminal-Native Execution Specialist, autonomous test-and-repair loops.
+3. **Local Ollama Models (`qwen2.5:7b`, `gemma4:31b`)** — Zero-cost, private, high-speed subtask engines for helpers, unit tests, regexes, and sanity audits.
+
+---
+
+## 🏗️ Architecture Overview
+
+```
+                      ┌──────────────────────────────────────────────┐
+                      │             SHARED WORKSPACE                 │
+                      │  (CLAUDE.md • GEMINI.md • AGENTS.md • Git)   │
+                      └──────────────┬────────────────┬──────────────┘
+                                     │                │
+            ┌────────────────────────┴───┐        ┌───┴────────────────────────┐
+            │   ANTIGRAVITY (IDE/GUI)   │        │     CLAUDE CODE (CLI)      │
+            │   • Architecture & plans   │        │   • Autonomous terminal    │
+            │   • Multi-file refactoring │        │   • TDD test-and-fix loop  │
+            │   • Visual git & diffs     │        │   • Direct shell execution │
+            └──────────────┬─────────────┘        └───┬────────────────────────┘
+                           │                          │
+               MCP (Built-in)                         │ MCP (.mcp.json)
+                           │                          │ / LiteLLM Proxy
+                           ▼                          ▼
+                      ┌──────────────────────────────────────────────┐
+                      │             LOCAL OLLAMA MODELS              │
+                      │   • qwen2.5:7b (Fast subtasks, 2-3s)         │
+                      │   • gemma4:31b (Deep reasoning & audits)     │
+                      │   • Zero token cost • 100% Private & Offline │
+                      └──────────────────────────────────────────────┘
+```
+
+---
+
+## ⚡ Quick Start
+
+### 1. Set this folder as your active workspace
+Open Antigravity and open folder:
+```text
+/Users/shahar/.gemini/antigravity/scratch/hybrid-workspace
+```
+
+### 2. Verify Your Environment
+Run the diagnostic script from your terminal:
+```bash
+npm run check
+# or
+bash scripts/check-environment.sh
+```
+
+### 3. Running Claude Code in the Shared Environment
+
+#### Option A: Hybrid Mode (Claude 3.7 API + Local Ollama MCP)
+Run Claude Code directly inside Antigravity's integrated terminal:
+```bash
+claude
+# or if not installed globally:
+npx @anthropic-ai/claude-code
+```
+Claude Code automatically loads:
+- `CLAUDE.md` for project conventions and etiquette.
+- `.mcp.json` to gain access to local Ollama MCP tools.
+
+#### Option B: 100% Local Mode (Offline, Zero API Cost)
+Route Claude Code through Ollama via LiteLLM:
+```bash
+bash scripts/run-claude-ollama.sh qwen2.5:7b
+```
+
+---
+
+## 🤝 Division of Labor & Workflow Guide
+
+| Role | Antigravity (Gemini) | Claude Code | Local Ollama (`qwen2.5:7b` / `gemma4:31b`) |
+| :--- | :--- | :--- | :--- |
+| **System Design & Specs** | ⭐ Primary Architect | Reviewer / Exec | — |
+| **Terminal TDD Loops** | Optional | ⭐ Primary Runner | — |
+| **Helper Functions & Regex** | Delegates via MCP | Delegates via MCP/Script | ⭐ Generates in 2-3s |
+| **Unit Test Suites** | Delegates via MCP | Delegates via MCP/Script | ⭐ Generates in 2-3s |
+| **Sanity / Algorithmic Review**| Coordinates | Coordinates | ⭐ Deep check (`gemma4:31b`) |
+
+---
+
+## 📁 Repository Manifest
+
+- `CLAUDE.md` — Instructions read automatically by Claude Code.
+- `GEMINI.md` — System prompt additions read by Antigravity.
+- `AGENTS.md` — Shared multi-agent protocol and collision avoidance rules.
+- `.mcp.json` — Model Context Protocol config for Claude Code linking local Ollama.
+- `.agents/rules/hybrid-agent-protocol.md` — Antigravity rule enforcing local Ollama delegation.
+- `scripts/check-environment.sh` — Environment health-check script.
+- `scripts/run-claude-ollama.sh` — Claude Code launcher supporting hybrid and 100% local modes.
+- `scripts/delegate-ollama.py` — Standalone zero-dependency Python CLI to query local Ollama models.
+- `package.json` — Convenience scripts for package management and testing.

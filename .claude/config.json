@@ -1,0 +1,12 @@
+{
+  "allowedTools": [
+    "ollama*",
+    "Bash",
+    "GlobTool",
+    "GrepTool",
+    "FileReadTool",
+    "FileEditTool",
+    "NotebookReadTool",
+    "NotebookEditTool"
+  ]
+}
