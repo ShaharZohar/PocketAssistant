@@ -27,7 +27,7 @@ class AssistantViewModel(
     private val claudeService: ClaudeRelayService = ClaudeRelayService()
 ) : ViewModel() {
 
-    private val _hostIp = MutableStateFlow("192.168.1.50")
+    private val _hostIp = MutableStateFlow("100.99.93.43")
     val hostIp: StateFlow<String> = _hostIp.asStateFlow()
 
     private val _mode = MutableStateFlow(AssistantMode.OLLAMA_CHAT)

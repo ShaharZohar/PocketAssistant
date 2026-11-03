@@ -42,6 +42,22 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 'default_workspace': os.getcwd()
             }
             self.wfile.write(json.dumps(response).encode('utf-8'))
+        elif self.path.startswith('/api/tags') or self.path.startswith('/api/version'):
+            # Proxy GET to local Ollama daemon
+            import urllib.request
+            req = urllib.request.Request(
+                f"http://localhost:11434{self.path}",
+                headers={"Host": "localhost:11434"}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.send_response(resp.status)
+                    self.send_header('Content-Type', 'application/json')
+                    self._send_cors_headers()
+                    self.end_headers()
+                    self.wfile.write(resp.read())
+            except Exception as e:
+                self.send_error(500, f"Ollama proxy error: {e}")
         else:
             self.send_response(404)
             self._send_cors_headers()
@@ -49,7 +65,32 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'{"error": "Not Found"}')
 
     def do_POST(self):
-        if self.path == '/api/claude':
+        if self.path.startswith('/api/chat') or self.path.startswith('/api/generate'):
+            # Stream proxy directly to local Ollama daemon
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length)
+            
+            import urllib.request
+            req = urllib.request.Request(
+                f"http://localhost:11434{self.path}",
+                data=body,
+                headers={"Content-Type": "application/json", "Host": "localhost:11434"}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    self.send_response(resp.status)
+                    self.send_header('Content-Type', 'application/json')
+                    self._send_cors_headers()
+                    self.end_headers()
+                    while True:
+                        chunk = resp.read(1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except Exception as e:
+                self.send_error(500, f"Ollama proxy error: {e}")
+        elif self.path == '/api/claude':
             content_length = int(self.headers.get('Content-Length', 0))
             if content_length == 0:
                 self.send_error(400, 'Missing request body')

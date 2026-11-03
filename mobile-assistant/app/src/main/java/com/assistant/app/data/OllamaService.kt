@@ -58,7 +58,7 @@ class OllamaService {
      */
     fun streamChat(
         hostIp: String,
-        port: Int = 11434,
+        port: Int = 8765,
         model: String = "qwen2.5:7b",
         history: List<ChatMessage>
     ): Flow<String> = flow {

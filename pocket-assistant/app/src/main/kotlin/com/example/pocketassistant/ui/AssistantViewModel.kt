@@ -1,0 +1,136 @@
+package com.example.pocketassistant.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.pocketassistant.data.ChatMessage
+import com.example.pocketassistant.data.ClaudeRelayService
+import com.example.pocketassistant.data.OllamaService
+import com.example.pocketassistant.voice.VoiceManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class AssistantMode {
+    OLLAMA_CHAT,
+    CLAUDE_CODE
+}
+
+data class DisplayMessage(
+    val sender: String,
+    val content: String,
+    val isTerminal: Boolean = false
+)
+
+class AssistantViewModel(
+    private val ollamaService: OllamaService = OllamaService(),
+    private val claudeService: ClaudeRelayService = ClaudeRelayService()
+) : ViewModel() {
+
+    // Default to the user's Tailscale IP
+    private val _hostIp = MutableStateFlow("100.99.93.43")
+    val hostIp: StateFlow<String> = _hostIp.asStateFlow()
+
+    private val _mode = MutableStateFlow(AssistantMode.OLLAMA_CHAT)
+    val mode: StateFlow<AssistantMode> = _mode.asStateFlow()
+
+    private val _messages = MutableStateFlow<List<DisplayMessage>>(emptyList())
+    val messages: StateFlow<List<DisplayMessage>> = _messages.asStateFlow()
+
+    private val _isProcessing = MutableStateFlow(false)
+    val isProcessing: StateFlow<Boolean> = _isProcessing.asStateFlow()
+
+    private val chatHistory = mutableListOf<ChatMessage>()
+
+    fun setHostIp(ip: String) {
+        _hostIp.value = ip
+    }
+
+    fun setMode(newMode: AssistantMode) {
+        _mode.value = newMode
+    }
+
+    fun submitPrompt(prompt: String, voiceManager: VoiceManager? = null) {
+        if (prompt.isBlank() || _isProcessing.value) return
+
+        val activeMode = if (prompt.trim().startsWith("Claude", ignoreCase = true)) {
+            AssistantMode.CLAUDE_CODE
+        } else {
+            _mode.value
+        }
+
+        _messages.value = _messages.value + DisplayMessage("You", prompt)
+        _isProcessing.value = true
+
+        viewModelScope.launch {
+            if (activeMode == AssistantMode.OLLAMA_CHAT) {
+                executeOllamaChat(prompt, voiceManager)
+            } else {
+                executeClaudeTask(prompt)
+            }
+            _isProcessing.value = false
+        }
+    }
+
+    private suspend fun executeOllamaChat(prompt: String, voiceManager: VoiceManager?) {
+        chatHistory.add(ChatMessage(role = "user", content = prompt))
+        val currentHistory = chatHistory.toList()
+
+        var assistantReply = ""
+        val assistantMessageIndex = _messages.value.size
+        _messages.value = _messages.value + DisplayMessage("Ollama", "")
+
+        try {
+            ollamaService.streamChat(
+                hostIp = _hostIp.value,
+                history = currentHistory
+            ).collect { token ->
+                assistantReply += token
+                voiceManager?.feedTokenToSpeech(token)
+
+                val updatedList = _messages.value.toMutableList()
+                if (assistantMessageIndex < updatedList.size) {
+                    updatedList[assistantMessageIndex] = DisplayMessage("Ollama", assistantReply)
+                    _messages.value = updatedList
+                }
+            }
+            voiceManager?.flushRemainingSpeech()
+            chatHistory.add(ChatMessage(role = "assistant", content = assistantReply))
+        } catch (e: Exception) {
+            val updatedList = _messages.value.toMutableList()
+            updatedList[assistantMessageIndex] = DisplayMessage("Ollama", "Error: ${e.message}\nCheck Tailscale connection to ${_hostIp.value}")
+            _messages.value = updatedList
+        }
+    }
+
+    private suspend fun executeClaudeTask(prompt: String) {
+        var terminalLogs = "⚡ Claude Code Starting...\n"
+        val messageIndex = _messages.value.size
+        _messages.value = _messages.value + DisplayMessage("Claude", terminalLogs, isTerminal = true)
+
+        try {
+            claudeService.streamClaudeTask(
+                hostIp = _hostIp.value,
+                prompt = prompt
+            ).collect { event ->
+                when (event.type) {
+                    "start" -> terminalLogs += "Executing: ${event.command}\n"
+                    "stdout" -> terminalLogs += event.text ?: ""
+                    "done" -> terminalLogs += "\n✓ Completed with exit code ${event.exit_code}\n"
+                    "error" -> terminalLogs += "\n✗ Error: ${event.message}\n"
+                }
+
+                val updatedList = _messages.value.toMutableList()
+                if (messageIndex < updatedList.size) {
+                    updatedList[messageIndex] = DisplayMessage("Claude", terminalLogs, isTerminal = true)
+                    _messages.value = updatedList
+                }
+            }
+        } catch (e: Exception) {
+            val updatedList = _messages.value.toMutableList()
+            updatedList[messageIndex] = DisplayMessage("Claude", "Relay Error: ${e.message}\nIs claude_relay_server.py running on ${_hostIp.value}?", isTerminal = true)
+            _messages.value = updatedList
+        }
+    }
+}
+
