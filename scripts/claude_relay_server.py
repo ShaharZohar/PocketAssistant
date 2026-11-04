@@ -47,9 +47,9 @@ TASK_LOCK = threading.Lock()
 def is_litellm_online():
     """Checks if LiteLLM proxy is running on port 4000."""
     try:
-        req = urllib.request.Request("http://127.0.0.1:4000/models", headers={"Authorization": "Bearer sk-ollama-local"})
+        req = urllib.request.Request("http://127.0.0.1:4000/v1/models", headers={"Authorization": "Bearer sk-ollama-local"})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=1) as resp:
+        with opener.open(req, timeout=2) as resp:
             return resp.status == 200
     except Exception:
         return False
@@ -59,7 +59,7 @@ def is_ollama_online():
     try:
         req = urllib.request.Request("http://127.0.0.1:11434/api/tags")
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=1) as resp:
+        with opener.open(req, timeout=2) as resp:
             return resp.status == 200
     except Exception:
         return False
@@ -144,10 +144,28 @@ def get_system_process_info():
                 "scope": "Sandboxed CLI Shell"
             },
             {
+                "id": "sequential_thinking",
+                "name": "Sequential Thinking MCP",
+                "status": "active" if is_running and "Reasoning" in active_tool else "ready",
+                "scope": "Multi-step Chain-of-Thought Engine"
+            },
+            {
+                "id": "memory_graph",
+                "name": "Persistent Memory Graph MCP",
+                "status": "active" if is_running and "Memory" in active_tool else "ready",
+                "scope": "Cross-Session Knowledge Storage"
+            },
+            {
+                "id": "web_fetch",
+                "name": "Web Docs Fetcher MCP",
+                "status": "active" if is_running and "Fetch" in active_tool else "ready",
+                "scope": "Markdown Web Content Ingestion"
+            },
+            {
                 "id": "ollama_mcp",
-                "name": "Ollama MCP Subtask Protocol",
+                "name": "Ollama Local Model Protocol",
                 "status": "active" if is_running and "LLM" in active_step else "ready",
-                "scope": "Local Models Subagent"
+                "scope": "Local Neural Models Subagent"
             }
         ],
         "nodes": [
@@ -533,6 +551,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         detected_tool = "File Editor"
                     elif "glob" in lower_line or "listing directory" in lower_line:
                         detected_tool = "Workspace Scanner"
+                    elif "thought" in lower_line or "sequentialthinking" in lower_line or "reasoning" in lower_line:
+                        detected_tool = "Sequential Reasoning"
+                    elif "memory" in lower_line or "create_entities" in lower_line or "read_graph" in lower_line:
+                        detected_tool = "Memory Knowledge Graph"
+                    elif "fetch" in lower_line or "fetching" in lower_line:
+                        detected_tool = "Web Fetcher"
 
                     if detected_tool:
                         with TASK_LOCK:
