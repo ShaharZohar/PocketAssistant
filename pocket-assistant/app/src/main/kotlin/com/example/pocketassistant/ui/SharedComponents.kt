@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -186,6 +187,7 @@ fun ChatPeekOverlay(
     currentMode: AssistantMode,
     onCancelTask: () -> Unit,
     onClose: () -> Unit,
+    onShowGraph: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -238,16 +240,33 @@ fun ChatPeekOverlay(
                     }
                 }
 
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Close Chat Peek",
-                        tint = Color(0xCCFFFFFF),
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onShowGraph != null) {
+                        IconButton(
+                            onClick = onShowGraph,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = "Process Map",
+                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                    }
+
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Chat Peek",
+                            tint = Color(0xCCFFFFFF),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -284,7 +303,8 @@ fun ChatPeekOverlay(
                             ThinkingLoaderCard(
                                 isTerminal = currentMode == AssistantMode.CLAUDE_CODE,
                                 statusText = thinkingStatus.ifBlank { "Thinking..." },
-                                onCancel = onCancelTask
+                                onCancel = onCancelTask,
+                                onShowGraph = onShowGraph
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                         }

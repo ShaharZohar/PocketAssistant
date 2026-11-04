@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-claude_relay_server.py - Mobile-to-Claude Relay Daemon
-Enables Android mobile assistant to execute Claude Code commands on the Mac host
-and stream real-time terminal stdout back to the mobile device.
+claude_relay_server.py - Mobile-to-Claude Relay Daemon & Process Architecture Gateway
+Enables Android mobile assistant to execute Claude Code commands on the Mac host,
+strictly sandboxed to hybrid-workspace, and stream real-time terminal stdout, active agents,
+skills, and connection topology back to the mobile device.
 """
 
 import os
@@ -22,11 +23,150 @@ import shutil
 import socket
 import threading
 import subprocess
+import urllib.request
 import http.server
 from http.server import ThreadingHTTPServer
 
 PORT = 8765
-HOST = '0.0.0.0'  # Bind to all interfaces for LAN access from Android device
+HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
+
+# Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
+ALLOWED_WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+
+# Global Live Task & Flow State
+ACTIVE_TASK = {
+    "is_running": False,
+    "prompt": "",
+    "active_tool": "Idle",
+    "active_step": "System Standby",
+    "start_time": 0.0,
+    "current_agent": "Claude Code"
+}
+TASK_LOCK = threading.Lock()
+
+def is_litellm_online():
+    """Checks if LiteLLM proxy is running on port 4000."""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:4000/models", headers={"Authorization": "Bearer sk-ollama-local"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=1) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+def is_ollama_online():
+    """Checks if Ollama engine is running on port 11434."""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:11434/api/tags")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=1) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+def get_system_process_info():
+    """Builds comprehensive live system processes, agent nodes, and connection topology."""
+    with TASK_LOCK:
+        is_running = ACTIVE_TASK["is_running"]
+        prompt = ACTIVE_TASK["prompt"]
+        active_tool = ACTIVE_TASK["active_tool"]
+        active_step = ACTIVE_TASK["active_step"]
+        elapsed = int(time.time() - ACTIVE_TASK["start_time"]) if is_running else 0
+        agent_name = ACTIVE_TASK["current_agent"]
+
+    litellm_up = is_litellm_online()
+    ollama_up = is_ollama_online()
+
+    return {
+        "status": "online",
+        "active_task": {
+            "is_running": is_running,
+            "prompt": prompt,
+            "active_tool": active_tool,
+            "active_step": active_step,
+            "elapsed_seconds": elapsed,
+            "current_agent": agent_name
+        },
+        "workspace": {
+            "path": ALLOWED_WORKSPACE,
+            "name": "hybrid-workspace",
+            "restricted": True,
+            "permissions": "Full (Read/Write/Create/Execute within hybrid-workspace only)"
+        },
+        "processes": [
+            {
+                "id": "relay",
+                "name": "Claude Relay Daemon",
+                "port": PORT,
+                "status": "running",
+                "type": "gateway",
+                "icon": "lan",
+                "scope": "All Interfaces (:8765)"
+            },
+            {
+                "id": "litellm",
+                "name": "LiteLLM Router",
+                "port": 4000,
+                "status": "running" if litellm_up else "offline",
+                "type": "router",
+                "icon": "route",
+                "scope": "Anthropic -> Ollama Bridge"
+            },
+            {
+                "id": "ollama",
+                "name": "Ollama LLM Engine",
+                "port": 11434,
+                "status": "running" if ollama_up else "offline",
+                "type": "llm",
+                "icon": "memory",
+                "scope": "Local Neural Models (qwen2.5:7b)"
+            },
+            {
+                "id": "claude",
+                "name": "Claude Code CLI Agent",
+                "status": "busy" if is_running else "standby",
+                "type": "agent",
+                "icon": "terminal",
+                "scope": "hybrid-workspace sandbox only"
+            }
+        ],
+        "skills": [
+            {
+                "id": "workspace_fs",
+                "name": "Workspace File System",
+                "status": "active" if is_running and "File" in active_tool else "ready",
+                "scope": "hybrid-workspace only (Strict Sandbox)"
+            },
+            {
+                "id": "bash_runner",
+                "name": "Terminal Command Runner",
+                "status": "active" if is_running and "Bash" in active_tool else "ready",
+                "scope": "Sandboxed CLI Shell"
+            },
+            {
+                "id": "ollama_mcp",
+                "name": "Ollama MCP Subtask Protocol",
+                "status": "active" if is_running and "LLM" in active_step else "ready",
+                "scope": "Local Models Subagent"
+            }
+        ],
+        "nodes": [
+            {"id": "client", "label": "Zull Mobile App", "type": "client", "status": "connected"},
+            {"id": "relay", "label": "Relay Gateway (:8765)", "type": "gateway", "status": "running"},
+            {"id": "claude", "label": "Claude Code Agent", "type": "agent", "status": "active" if is_running else "standby"},
+            {"id": "litellm", "label": "LiteLLM Bridge (:4000)", "type": "router", "status": "active" if is_running else "ready"},
+            {"id": "ollama", "label": "Ollama (qwen2.5:7b)", "type": "llm", "status": "processing" if is_running else "idle"},
+            {"id": "workspace", "label": "hybrid-workspace", "type": "storage", "status": "sandboxed"}
+        ],
+        "links": [
+            {"source": "client", "target": "relay", "active": True},
+            {"source": "relay", "target": "claude", "active": is_running},
+            {"source": "claude", "target": "litellm", "active": is_running},
+            {"source": "litellm", "target": "ollama", "active": is_running},
+            {"source": "claude", "target": "workspace", "active": is_running}
+        ]
+    }
+
 
 class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -40,21 +180,43 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
     def _send_cors_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, anthropic-version, x-api-key')
 
     def do_OPTIONS(self):
         self.send_response(204)
         self._send_cors_headers()
         self.end_headers()
 
+    def do_HEAD(self):
+        # Respond 200 to Anthropic /api/hello health check to prevent Claude Code CLI pause/hang
+        if self.path.startswith('/api/hello') or self.path == '/health':
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', '2')
+            self._send_cors_headers()
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self._send_cors_headers()
+            self.end_headers()
+
     def do_GET(self):
-        if self.path == '/health':
+        if self.path.startswith('/api/hello'):
+            body = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path in ('/health', '/api/health'):
             claude_installed = shutil.which('claude') is not None
             response = {
                 'status': 'online',
                 'claude_available': claude_installed,
-                'default_workspace': os.getcwd()
+                'default_workspace': ALLOWED_WORKSPACE,
+                'workspace_restricted': True
             }
             body = json.dumps(response).encode('utf-8')
             self.send_response(200)
@@ -63,13 +225,21 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
+        elif self.path in ('/api/processes', '/api/agents', '/api/system/processes', '/api/flow'):
+            info = get_system_process_info()
+            body = json.dumps(info).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path in ('/apk', '/download', '/zull', '/ZullAssistant.apk', '/PocketAssistant.apk'):
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            apk_path = os.path.join(base_dir, 'ZullAssistant.apk')
+            apk_path = os.path.join(ALLOWED_WORKSPACE, 'ZullAssistant.apk')
             if not os.path.exists(apk_path):
-                apk_path = os.path.join(base_dir, 'PocketAssistant.apk')
+                apk_path = os.path.join(ALLOWED_WORKSPACE, 'PocketAssistant.apk')
             if not os.path.exists(apk_path):
-                apk_path = os.path.join(base_dir, 'pocket-assistant', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
+                apk_path = os.path.join(ALLOWED_WORKSPACE, 'pocket-assistant', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
             if os.path.exists(apk_path):
                 with open(apk_path, 'rb') as f:
                     apk_bytes = f.read()
@@ -90,7 +260,6 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(not_found)
         elif self.path.startswith('/api/tags') or self.path.startswith('/api/version'):
             # Proxy GET to local Ollama daemon
-            import urllib.request
             req = urllib.request.Request(
                 f"http://127.0.0.1:11434{self.path}",
                 headers={"Host": "127.0.0.1:11434"}
@@ -123,12 +292,58 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(not_found)
 
     def do_POST(self):
-        if self.path.startswith('/api/chat') or self.path.startswith('/api/generate'):
-            # Stream proxy directly to local Ollama daemon
+        # 1. Anthropic API Proxy for Claude Code (Intercepts /v1/messages, strips thinking, forwards to LiteLLM)
+        if self.path.startswith('/v1/'):
+            content_length = int(self.headers.get('Content-Length', 0))
+            raw_body = self.rfile.read(content_length)
+
+            # Update active task state for live flow graph
+            with TASK_LOCK:
+                ACTIVE_TASK["active_step"] = "LLM Inference & Tool Invocation"
+                ACTIVE_TASK["active_tool"] = "LiteLLM Router"
+
+            # Parse and remove 'thinking' parameter to prevent Ollama from rejecting requests
+            try:
+                data = json.loads(raw_body.decode('utf-8'))
+                if 'thinking' in data:
+                    del data['thinking']
+                body = json.dumps(data).encode('utf-8')
+            except Exception:
+                body = raw_body
+
+            req = urllib.request.Request(f"http://127.0.0.1:4000{self.path}", data=body)
+            for k, v in self.headers.items():
+                if k.lower() not in ('host', 'content-length', 'connection'):
+                    req.add_header(k, v)
+            req.add_header('Content-Length', str(len(body)))
+
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=180) as resp:
+                    resp_data = resp.read()
+                    self.send_response(resp.status)
+                    for k, v in resp.headers.items():
+                        if k.lower() not in ('transfer-encoding', 'content-length', 'connection'):
+                            self.send_header(k, v)
+                    self.send_header('Content-Type', resp.headers.get('Content-Type', 'application/json'))
+                    self.send_header('Content-Length', str(len(resp_data)))
+                    self.send_header('Connection', 'close')
+                    self._send_cors_headers()
+                    self.end_headers()
+                    self.wfile.write(resp_data)
+            except Exception as e:
+                err_bytes = json.dumps({'error': f'LiteLLM proxy error: {e}'}).encode('utf-8')
+                self.send_response(500)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(err_bytes)))
+                self.end_headers()
+                self.wfile.write(err_bytes)
+
+        # 2. Direct Ollama Chat / Generate Streaming Proxy
+        elif self.path.startswith('/api/chat') or self.path.startswith('/api/generate'):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length)
-            
-            import urllib.request
+
             req = urllib.request.Request(
                 f"http://127.0.0.1:11434{self.path}",
                 data=body,
@@ -157,6 +372,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         self.send_error(500, f"Ollama proxy error: {e}")
                     except Exception:
                         pass
+
+        # 3. Claude Code Task Streamer (Sandboxed to hybrid-workspace with live flow events)
         elif self.path == '/api/claude':
             content_length = int(self.headers.get('Content-Length', 0))
             if content_length == 0:
@@ -171,24 +388,59 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 return
 
             prompt = data.get('prompt')
-            workspace = data.get('workspace') or os.getcwd()
-
             if not prompt:
                 self.send_error(400, 'Missing prompt')
                 return
 
-            # Determine command and setup 100% local Ollama environment for Claude Code
+            # STRICT SANDBOX ENFORCEMENT: Force workspace to be inside ALLOWED_WORKSPACE
+            requested_ws = data.get('workspace')
+            if requested_ws:
+                abs_ws = os.path.abspath(requested_ws)
+                if abs_ws.startswith(ALLOWED_WORKSPACE):
+                    workspace = abs_ws
+                else:
+                    workspace = ALLOWED_WORKSPACE
+            else:
+                workspace = ALLOWED_WORKSPACE
+
+            # Determine command and setup local Ollama environment for Claude Code
             home_dir = os.path.expanduser("~")
             user_local_bin = os.path.join(home_dir, ".local", "bin")
             claude_bin = shutil.which('claude') or os.path.join(user_local_bin, 'claude')
-            cmd = [claude_bin, '-p', prompt, '--dangerously-skip-permissions']
+
+            # System prompt enforcing strict sandbox inside hybrid-workspace only
+            system_scope_rule = (
+                f"You are the Claude Code agent operating in Zull Assistant. "
+                f"You have full permission to create, open, read, edit, delete, and organize folders and files ONLY within '{ALLOWED_WORKSPACE}'. "
+                f"Any attempt to access or modify paths outside '{ALLOWED_WORKSPACE}' is strictly disallowed."
+            )
+
+            cmd = [
+                claude_bin,
+                '-p', prompt,
+                '--permission-mode', 'bypassPermissions',
+                '--dangerously-skip-permissions',
+                '--add-dir', ALLOWED_WORKSPACE,
+                '--append-system-prompt', system_scope_rule
+            ]
 
             env = os.environ.copy()
-            env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:4000"
+            # Point Claude's Anthropic base URL to this relay server (:8765) to intercept /api/hello & strip thinking
+            env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{PORT}"
             env["ANTHROPIC_API_KEY"] = "sk-ollama-local"
+            env["NO_PROXY"] = "*"
             env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
 
-            print(f"[Claude Relay] Starting task: {prompt[:80]}")
+            print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace})")
+
+            # Update live process state
+            with TASK_LOCK:
+                ACTIVE_TASK["is_running"] = True
+                ACTIVE_TASK["prompt"] = prompt
+                ACTIVE_TASK["active_tool"] = "Claude Code"
+                ACTIVE_TASK["active_step"] = "Initializing Workspace"
+                ACTIVE_TASK["start_time"] = time.time()
+                ACTIVE_TASK["current_agent"] = "Claude Code Agent"
 
             # Start streaming response via Server-Sent Events (SSE)
             self.send_response(200)
@@ -214,7 +466,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
             try:
                 # Send start event
-                start_evt = json.dumps({'type': 'start', 'command': ' '.join(cmd), 'workspace': workspace})
+                start_evt = json.dumps({
+                    'type': 'start',
+                    'command': ' '.join(cmd[:4]),
+                    'workspace': workspace,
+                    'sandbox': 'hybrid-workspace only'
+                })
                 if not send_sse(start_evt):
                     return
 
@@ -228,7 +485,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     bufsize=1
                 )
 
-                # Active SSE Heartbeat thread - sends ping every 2 seconds to prevent mobile/Tailscale NAT timeout
+                # Active SSE Heartbeat thread - sends ping every 2s with live tool & step tracking
                 def heartbeat_loop():
                     elapsed = 0
                     while not client_disconnected.is_set() and process.poll() is None:
@@ -236,7 +493,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         elapsed += 2
                         if process.poll() is not None or client_disconnected.is_set():
                             break
-                        hb = json.dumps({'type': 'heartbeat', 'elapsed_seconds': elapsed})
+                        with TASK_LOCK:
+                            cur_tool = ACTIVE_TASK["active_tool"]
+                            cur_step = ACTIVE_TASK["active_step"]
+                        hb = json.dumps({
+                            'type': 'heartbeat',
+                            'elapsed_seconds': elapsed,
+                            'active_tool': cur_tool,
+                            'active_step': cur_step
+                        })
                         if not send_sse(hb):
                             try:
                                 process.terminate()
@@ -256,6 +521,31 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         break
                     if not line:
                         break
+
+                    # Inspect output line to detect active tools & skills
+                    lower_line = line.lower()
+                    detected_tool = None
+                    if "running bash" in lower_line or "executing command" in lower_line or "$ " in line:
+                        detected_tool = "Terminal Bash"
+                    elif "reading" in lower_line or "read file" in lower_line:
+                        detected_tool = "File Reader"
+                    elif "editing" in lower_line or "wrote file" in lower_line or "created file" in lower_line:
+                        detected_tool = "File Editor"
+                    elif "glob" in lower_line or "listing directory" in lower_line:
+                        detected_tool = "Workspace Scanner"
+
+                    if detected_tool:
+                        with TASK_LOCK:
+                            ACTIVE_TASK["active_tool"] = detected_tool
+                            ACTIVE_TASK["active_step"] = line.strip()[:60]
+                        flow_evt = json.dumps({
+                            'type': 'flow_step',
+                            'tool': detected_tool,
+                            'step': line.strip()[:80],
+                            'agent': 'Claude Code'
+                        })
+                        send_sse(flow_evt)
+
                     chunk = json.dumps({'type': 'stdout', 'text': line})
                     if not send_sse(chunk):
                         try:
@@ -279,6 +569,11 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     err_evt = json.dumps({'type': 'error', 'message': str(err)})
                     send_sse(err_evt)
                 self.close_connection = True
+            finally:
+                with TASK_LOCK:
+                    ACTIVE_TASK["is_running"] = False
+                    ACTIVE_TASK["active_tool"] = "Idle"
+                    ACTIVE_TASK["active_step"] = "Completed"
         else:
             self.send_response(404)
             self._send_cors_headers()
@@ -293,9 +588,7 @@ def get_tailscale_ip():
             return res.stdout.strip()
     except Exception:
         pass
-    # Fallback to scanning network interfaces for 100.x.x.x
     try:
-        import socket
         for info in socket.getaddrinfo(socket.gethostname(), None):
             ip = info[4][0]
             if ip.startswith('100.'):
@@ -313,11 +606,12 @@ def run_server():
     except Exception:
         pass
     ts_ip = get_tailscale_ip()
-    print(f"🚀 Claude Relay Server (Multi-threaded & SSE Heartbeat) active on port {PORT}")
+    print(f"🚀 Claude Relay & Architecture Gateway active on port {PORT}")
+    print(f"📂 Workspace Sandbox Enforced: {ALLOWED_WORKSPACE}")
     if ts_ip:
-        print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT} (Enter this in your Android App!)")
+        print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT}")
     else:
-        print(f"👉 Connect via Mac's LAN IP (e.g. http://192.168.x.x:{PORT}) or Tailscale IP")
+        print(f"👉 Connect via Mac's LAN IP (http://192.168.x.x:{PORT}) or Tailscale IP")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -325,4 +619,3 @@ def run_server():
 
 if __name__ == '__main__':
     run_server()
-

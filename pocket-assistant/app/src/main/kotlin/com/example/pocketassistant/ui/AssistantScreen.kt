@@ -55,6 +55,7 @@ fun AssistantScreen(
     val availableOllamaModels by viewModel.availableOllamaModels.collectAsState()
     val isSyncingModels by viewModel.isSyncingModels.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
+    val systemProcesses by viewModel.systemProcesses.collectAsState()
 
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
@@ -66,6 +67,7 @@ fun AssistantScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showProcessGraphDialog by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
@@ -120,6 +122,18 @@ fun AssistantScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Live Agent Process Map Button
+                    IconButton(onClick = {
+                        viewModel.fetchSystemProcesses()
+                        showProcessGraphDialog = true
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Terminal,
+                            contentDescription = "Live Process Map",
+                            tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF)
+                        )
+                    }
+
                     // One-Click Status Button
                     IconButton(onClick = {
                         viewModel.checkServicesStatus()
@@ -208,7 +222,11 @@ fun AssistantScreen(
                             ThinkingLoaderCard(
                                 isTerminal = currentMode == AssistantMode.CLAUDE_CODE,
                                 statusText = thinkingStatus.ifBlank { "Generating response..." },
-                                onCancel = { viewModel.cancelCurrentTask(voiceManager) }
+                                onCancel = { viewModel.cancelCurrentTask(voiceManager) },
+                                onShowGraph = {
+                                    viewModel.fetchSystemProcesses()
+                                    showProcessGraphDialog = true
+                                }
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                         }
@@ -345,6 +363,15 @@ fun AssistantScreen(
             hostIp = hostIp,
             onDismiss = { showHealthDialog = false },
             onRefresh = { viewModel.checkServicesStatus() }
+        )
+    }
+
+    if (showProcessGraphDialog) {
+        AgentProcessDiagramDialog(
+            systemProcesses = systemProcesses,
+            isExecuting = isProcessing,
+            onRefresh = { viewModel.fetchSystemProcesses() },
+            onDismiss = { showProcessGraphDialog = false }
         )
     }
 
@@ -511,7 +538,8 @@ fun MessageBubble(msg: DisplayMessage) {
 fun ThinkingLoaderCard(
     isTerminal: Boolean,
     statusText: String,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onShowGraph: (() -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val alpha by infiniteTransition.animateFloat(
@@ -535,7 +563,12 @@ fun ThinkingLoaderCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (onShowGraph != null) Modifier.clickable { onShowGraph() } else Modifier)
+            ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
@@ -550,17 +583,38 @@ fun ThinkingLoaderCard(
                 )
             }
 
-            OutlinedButton(
-                onClick = onCancel,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
-                border = BorderStroke(1.dp, Color(0xFFD32F2F)),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.height(32.dp)
-            ) {
-                Icon(Icons.Default.Stop, contentDescription = "Cancel", modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onShowGraph != null) {
+                    Surface(
+                        color = Color(0x3300E5FF),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF)),
+                        modifier = Modifier
+                            .clickable { onShowGraph() }
+                            .padding(end = 8.dp)
+                    ) {
+                        Text(
+                            "⚡ Flow",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00E5FF),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+                    border = BorderStroke(1.dp, Color(0xFFD32F2F)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = "Cancel", modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

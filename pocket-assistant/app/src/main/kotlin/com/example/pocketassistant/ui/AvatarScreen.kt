@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -80,12 +81,14 @@ fun AvatarScreen(
     val alerts by viewModel.systemAlerts.collectAsState()
     val avatarEmotion by viewModel.avatarEmotion.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
+    val systemProcesses by viewModel.systemProcesses.collectAsState()
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showChatPeek by remember { mutableStateOf(false) }
+    var showProcessGraphDialog by remember { mutableStateOf(false) }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
@@ -176,6 +179,22 @@ fun AvatarScreen(
                         }
 
                         Spacer(modifier = Modifier.width(4.dp))
+
+                        // Live Process Map Button
+                        IconButton(
+                            onClick = {
+                                viewModel.fetchSystemProcesses()
+                                showProcessGraphDialog = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Terminal,
+                                contentDescription = "Live Process Map",
+                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
 
                         // Status Button
                         IconButton(
@@ -279,6 +298,19 @@ fun AvatarScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                viewModel.fetchSystemProcesses()
+                                showProcessGraphDialog = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Terminal,
+                                contentDescription = "Live Process Map",
+                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF)
+                            )
+                        }
+
                         IconButton(
                             onClick = {
                                 viewModel.checkServicesStatus()
@@ -617,9 +649,22 @@ fun AvatarScreen(
                 currentMode = currentMode,
                 onCancelTask = { viewModel.cancelCurrentTask(voiceManager) },
                 onClose = { showChatPeek = false },
+                onShowGraph = {
+                    viewModel.fetchSystemProcesses()
+                    showProcessGraphDialog = true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
+    }
+
+    if (showProcessGraphDialog) {
+        AgentProcessDiagramDialog(
+            systemProcesses = systemProcesses,
+            isExecuting = isProcessing,
+            onRefresh = { viewModel.fetchSystemProcesses() },
+            onDismiss = { showProcessGraphDialog = false }
+        )
     }
 
     if (showSettingsDialog) {

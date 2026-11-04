@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.pocketassistant.data.ChatMessage
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.OllamaService
+import com.example.pocketassistant.data.SystemProcessesResponse
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -126,12 +127,25 @@ class AssistantViewModel(
     private val _systemAlerts = MutableStateFlow<List<SystemAlert>>(emptyList())
     val systemAlerts: StateFlow<List<SystemAlert>> = _systemAlerts.asStateFlow()
 
+    // Live Agent Processes, Skills & Graph Topology
+    private val _systemProcesses = MutableStateFlow<SystemProcessesResponse?>(null)
+    val systemProcesses: StateFlow<SystemProcessesResponse?> = _systemProcesses.asStateFlow()
+
     private val chatHistory = mutableListOf<ChatMessage>()
     private var currentExecutionJob: Job? = null
 
     init {
         syncOllamaModels()
         checkServicesStatus()
+        fetchSystemProcesses()
+    }
+
+    fun fetchSystemProcesses() {
+        viewModelScope.launch {
+            claudeService.fetchSystemProcesses(_hostIp.value).onSuccess {
+                _systemProcesses.value = it
+            }
+        }
     }
 
     fun setHostIp(ip: String) {
@@ -416,6 +430,7 @@ class AssistantViewModel(
         var terminalLogs = "⚡ Claude Code Starting...\n"
         val messageIndex = _messages.value.size
         _messages.value = _messages.value + DisplayMessage("Claude", terminalLogs, isTerminal = true)
+        fetchSystemProcesses()
 
         try {
             claudeService.streamClaudeTask(
@@ -423,10 +438,20 @@ class AssistantViewModel(
                 prompt = prompt
             ).collect { event ->
                 when (event.type) {
-                    "start" -> terminalLogs += "Executing: ${event.command}\n"
+                    "start" -> {
+                        terminalLogs += "Executing: ${event.command}\n"
+                        _thinkingStatus.value = "⚡ Initializing Claude Agent..."
+                    }
+                    "flow_step" -> {
+                        val tool = event.tool ?: "Claude"
+                        val step = event.step ?: "Executing..."
+                        _thinkingStatus.value = "⚡ $tool: $step"
+                    }
                     "heartbeat" -> {
                         val secs = event.elapsed_seconds ?: 0
-                        _thinkingStatus.value = "⚡ Claude reasoning with local LLM (${secs}s)..."
+                        val tool = event.active_tool ?: ""
+                        val step = event.active_step ?: ""
+                        _thinkingStatus.value = if (step.isNotBlank()) "⚡ Claude: $step (${secs}s)" else if (tool.isNotBlank()) "⚡ Claude [$tool] (${secs}s)" else "⚡ Claude reasoning (${secs}s)..."
                     }
                     "stdout" -> {
                         terminalLogs += event.text ?: ""
@@ -437,11 +462,13 @@ class AssistantViewModel(
                         terminalLogs += "\n✓ Completed with exit code ${event.exit_code}\n"
                         _avatarLastSpoken.value = "Task completed successfully."
                         voiceManager?.feedTokenToSpeech("Task completed with exit code ${event.exit_code}")
+                        fetchSystemProcesses()
                     }
                     "error" -> {
                         terminalLogs += "\n✗ Error: ${event.message}\n"
                         addAlert("Claude", event.message ?: "Task error")
                         _avatarLastSpoken.value = "Task stopped with an error. See alerts."
+                        fetchSystemProcesses()
                     }
                 }
 
