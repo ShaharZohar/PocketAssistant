@@ -60,7 +60,8 @@ data class ServiceHealth(
 data class DisplayMessage(
     val sender: String,
     val content: String,
-    val isTerminal: Boolean = false
+    val isTerminal: Boolean = false,
+    val modelName: String? = null
 )
 
 class AssistantViewModel(
@@ -114,10 +115,10 @@ class AssistantViewModel(
     private val _avatarLastSpoken = MutableStateFlow("Hello! Tap the orb or speak to ask anything or give me a coding task.")
     val avatarLastSpoken: StateFlow<String> = _avatarLastSpoken.asStateFlow()
 
-    private val _activeAgentTag = MutableStateFlow("Ollama")
+    private val _activeAgentTag = MutableStateFlow("Chat")
     val activeAgentTag: StateFlow<String> = _activeAgentTag.asStateFlow()
 
-    // Avatar Engine Selection: Direct toggle between Ollama and Claude Code
+    // Avatar Engine Selection: Direct toggle between Chat and Claude Code
     private val _avatarEngineMode = MutableStateFlow(AvatarEngineMode.OLLAMA_ONLY)
     val avatarEngineMode: StateFlow<AvatarEngineMode> = _avatarEngineMode.asStateFlow()
 
@@ -156,7 +157,7 @@ class AssistantViewModel(
                     }
                 }
                 .onFailure { e ->
-                    addAlert("Ollama", "Model sync failed: ${e.message}")
+                    addAlert("Chat", "Model sync failed: ${e.message}")
                 }
             _isSyncingModels.value = false
         }
@@ -173,7 +174,7 @@ class AssistantViewModel(
 
             // Auto-detect reachable IP across Tailscale, Wi-Fi LAN, Emulator, or USB
             if (ollamaRes.isFailure && claudeRes.isFailure) {
-                val candidates = listOf("100.99.93.43", "10.218.75.9", "10.0.2.2", "127.0.0.1").filter { it != workingIp }
+                val candidates = listOf("100.99.93.43", "192.168.68.105", "10.218.75.9", "10.0.2.2", "127.0.0.1").filter { it != workingIp }
                 for (candidate in candidates) {
                     val testClaude = claudeService.checkHealth(candidate)
                     if (testClaude.isSuccess) {
@@ -228,11 +229,14 @@ class AssistantViewModel(
 
     fun setMode(newMode: AssistantMode) {
         _mode.value = newMode
+        _avatarEngineMode.value = if (newMode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
+        _activeAgentTag.value = if (newMode == AssistantMode.CLAUDE_CODE) "Claude" else "Chat"
     }
 
     fun setAvatarEngineMode(engineMode: AvatarEngineMode) {
         _avatarEngineMode.value = engineMode
-        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Ollama"
+        _mode.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) AssistantMode.CLAUDE_CODE else AssistantMode.OLLAMA_CHAT
+        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Chat"
     }
 
     fun clearAlerts() {
@@ -309,22 +313,17 @@ class AssistantViewModel(
             cancelCurrentTask(voiceManager)
         }
 
-        val targetMode = if (isAvatarMode) {
-            when (_avatarEngineMode.value) {
-                AvatarEngineMode.OLLAMA_ONLY -> AssistantMode.OLLAMA_CHAT
-                AvatarEngineMode.CLAUDE_ONLY -> AssistantMode.CLAUDE_CODE
-            }
-        } else if (prompt.trim().startsWith("Claude", ignoreCase = true)) {
+        val targetMode = if (prompt.trim().startsWith("Claude", ignoreCase = true)) {
             AssistantMode.CLAUDE_CODE
         } else {
             _mode.value
         }
 
-        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Ollama"
+        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Chat"
         _activeAgentTag.value = agentLabel
         _messages.value = _messages.value + DisplayMessage("You", prompt)
         _isProcessing.value = true
-        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Ollama (${_selectedOllamaModel.value}) is thinking..."
+        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Chat (${_selectedOllamaModel.value}) is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
         _avatarEmotion.value = if (prompt.contains("?")) AvatarEmotion.CURIOUS else AvatarEmotion.NEUTRAL
 
@@ -348,15 +347,16 @@ class AssistantViewModel(
     private suspend fun executeOllamaChat(prompt: String, voiceManager: VoiceManager?) {
         chatHistory.add(ChatMessage(role = "user", content = prompt))
         val currentHistory = chatHistory.toList()
+        val currentModel = _selectedOllamaModel.value
 
         var assistantReply = ""
         val assistantMessageIndex = _messages.value.size
-        _messages.value = _messages.value + DisplayMessage("Ollama", "")
+        _messages.value = _messages.value + DisplayMessage("Chat", "", modelName = currentModel)
 
         try {
             ollamaService.streamChat(
                 hostIp = _hostIp.value,
-                model = _selectedOllamaModel.value,
+                model = currentModel,
                 history = currentHistory
             ).collect { token ->
                 assistantReply += token
@@ -367,7 +367,7 @@ class AssistantViewModel(
 
                 val updatedList = _messages.value.toMutableList()
                 if (assistantMessageIndex < updatedList.size) {
-                    updatedList[assistantMessageIndex] = DisplayMessage("Ollama", assistantReply)
+                    updatedList[assistantMessageIndex] = DisplayMessage("Chat", assistantReply, modelName = currentModel)
                     _messages.value = updatedList
                 }
             }
@@ -382,7 +382,7 @@ class AssistantViewModel(
                 } else {
                     "🛑 [Stopped by user]"
                 }
-                updatedList[assistantMessageIndex] = DisplayMessage("Ollama", cutText)
+                updatedList[assistantMessageIndex] = DisplayMessage("Chat", cutText, modelName = currentModel)
                 _messages.value = updatedList
                 _avatarLastSpoken.value = cutText
             }
@@ -394,9 +394,9 @@ class AssistantViewModel(
             val errorSummary = if (isTimeout) {
                 "Timeout connecting to ${_hostIp.value}:8765. Verify Tailscale is active."
             } else {
-                "Ollama Error: ${e.message ?: "Unknown error"}"
+                "Chat Error: ${e.message ?: "Unknown error"}"
             }
-            addAlert("Ollama", errorSummary)
+            addAlert("Chat", errorSummary)
 
             val updatedList = _messages.value.toMutableList()
             val msg = if (assistantReply.isNotBlank()) {
@@ -405,7 +405,7 @@ class AssistantViewModel(
                 "⚠️ $errorSummary\nCheck host IP in Settings ⚙️"
             }
             if (assistantMessageIndex < updatedList.size) {
-                updatedList[assistantMessageIndex] = DisplayMessage("Ollama", msg)
+                updatedList[assistantMessageIndex] = DisplayMessage("Chat", msg, modelName = currentModel)
                 _messages.value = updatedList
             }
             _avatarLastSpoken.value = if (assistantReply.isNotBlank()) assistantReply else "I encountered a connection issue. See alerts above."
@@ -462,6 +462,11 @@ class AssistantViewModel(
             }
             _avatarLastSpoken.value = "Command stopped by user."
         } catch (e: Exception) {
+            // If task already reported completion, ignore subsequent socket close events
+            if (terminalLogs.contains("✓ Completed") || terminalLogs.contains("exit code")) {
+                return
+            }
+
             val isAbort = e.message?.contains("abort", ignoreCase = true) == true ||
                 e.message?.contains("reset", ignoreCase = true) == true ||
                 e.message?.contains("broken pipe", ignoreCase = true) == true

@@ -1,6 +1,6 @@
-# Pocket AI Assistant (Android Kotlin) with Tailscale & Voice Refinements
+# Zull Assistant (Pocket AI Assistant) (Android Kotlin) with Tailscale & Voice Refinements
 
-An Android Voice & Text Personal Assistant written in **Kotlin (Jetpack Compose)** that connects securely anywhere in the world using **Tailscale** to:
+**Zull Assistant (Pocket AI Assistant)** is an Android Voice & Text Personal Assistant written in **Kotlin (Jetpack Compose)** that connects securely anywhere in the world using **Tailscale** to:
 1. **Local Ollama Models** on your Mac (`qwen2.5:7b` / `gemma4:31b`) for sub-second streaming conversational voice chat.
 2. **Claude Code CLI** on your Mac for executing autonomous coding tasks and terminal loops from your phone.
 

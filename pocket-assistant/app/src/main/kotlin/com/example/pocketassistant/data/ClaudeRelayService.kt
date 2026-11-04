@@ -52,6 +52,9 @@ class ClaudeRelayService {
         engine {
             config {
                 retryOnConnectionFailure(true)
+                connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
+                writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
             }
         }
         install(ContentNegotiation) {
@@ -93,7 +96,7 @@ class ClaudeRelayService {
         }.execute { response ->
             val channel: ByteReadChannel = response.body()
             while (!channel.isClosedForRead) {
-                val rawLine = channel.readUTF8Line() ?: break
+                val rawLine = runCatching { channel.readUTF8Line() }.getOrNull() ?: break
                 if (rawLine.startsWith("data: ")) {
                     val jsonPayload = rawLine.removePrefix("data: ").trim()
                     try {

@@ -52,7 +52,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val _normalizedRms = MutableStateFlow(0f)
     val normalizedRms: StateFlow<Float> = _normalizedRms.asStateFlow()
 
-    var isContinuousModeEnabled = true
+    private val _isContinuousMode = MutableStateFlow(true)
+    val isContinuousMode: StateFlow<Boolean> = _isContinuousMode.asStateFlow()
+    var isContinuousModeEnabled: Boolean
+        get() = _isContinuousMode.value
+        set(value) { _isContinuousMode.value = value }
 
     // Voice custom persona & settings
     private val _availableVoices = MutableStateFlow<List<VoiceOption>>(emptyList())

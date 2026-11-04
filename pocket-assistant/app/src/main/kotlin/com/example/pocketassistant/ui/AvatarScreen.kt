@@ -7,6 +7,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,8 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -53,12 +57,14 @@ import kotlin.math.sin
 @Composable
 fun AvatarScreen(
     viewModel: AssistantViewModel,
-    voiceManager: VoiceManager
+    voiceManager: VoiceManager,
+    isLandscape: Boolean = false
 ) {
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
     val spokenText by voiceManager.spokenText.collectAsState()
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
+    val continuousMode by voiceManager.isContinuousMode.collectAsState()
 
     val isProcessing by viewModel.isProcessing.collectAsState()
     val thinkingStatus by viewModel.thinkingStatus.collectAsState()
@@ -66,39 +72,20 @@ fun AvatarScreen(
     val lastSpokenText by viewModel.avatarLastSpoken.collectAsState()
     val activeAgent by viewModel.activeAgentTag.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
-    val engineMode by viewModel.avatarEngineMode.collectAsState()
+    val currentMode by viewModel.mode.collectAsState()
+    val messages by viewModel.messages.collectAsState()
+    val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
+    val availableOllamaModels by viewModel.availableOllamaModels.collectAsState()
+    val isSyncingModels by viewModel.isSyncingModels.collectAsState()
     val alerts by viewModel.systemAlerts.collectAsState()
     val avatarEmotion by viewModel.avatarEmotion.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
 
-    var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-
-    // Wire up speech listeners: auto-submits on completion, auto-listens after responding
-    DisposableEffect(voiceManager, continuousMode) {
-        voiceManager.onSpeechFinishedListener = { fullText ->
-            if (fullText.isNotBlank()) {
-                viewModel.submitPrompt(fullText, voiceManager, isAvatarMode = true)
-            }
-        }
-        voiceManager.onSpeechCompletedListener = {
-            if (continuousMode && !viewModel.isProcessing.value) {
-                coroutineScope.launch {
-                    delay(500)
-                    if (continuousMode && !viewModel.isProcessing.value && !voiceManager.isListening.value) {
-                        voiceManager.startListening(inactivityTimeoutMillis = 8000L)
-                    }
-                }
-            }
-        }
-        onDispose {
-            voiceManager.onSpeechFinishedListener = null
-            voiceManager.onSpeechCompletedListener = null
-        }
-    }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showChatPeek by remember { mutableStateOf(false) }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
@@ -121,132 +108,255 @@ fun AvatarScreen(
                 )
             )
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(
+                horizontal = if (isLandscape) 10.dp else 16.dp,
+                vertical = if (isLandscape) 4.dp else 8.dp
+            )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // TOP BAR: Engine Pill & Controls
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = Color(0x33FFFFFF),
-                    shape = RoundedCornerShape(20.dp),
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.clickable { showHealthDialog = true }
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (isLandscape) {
+                // LANDSCAPE TOP BAR: Full width, Title on left, Tabs in middle, Actions + Peek button on right
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (engineMode) {
-                                        AvatarEngineMode.CLAUDE_ONLY -> Color(0xFF00FF7F)
-                                        AvatarEngineMode.OLLAMA_ONLY -> Color(0xFF7C4DFF)
-                                    }
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.padding(end = 8.dp)) {
                         Text(
-                            text = if (isProcessing) "⚡ Executing: $activeAgent" else when (engineMode) {
-                                AvatarEngineMode.OLLAMA_ONLY -> "💬 Ollama Mode"
-                                AvatarEngineMode.CLAUDE_ONLY -> "⚡ Claude Code Mode"
-                            },
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            "Zull Assistant",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // One-Click Status Button
-                    IconButton(
-                        onClick = {
-                            viewModel.checkServicesStatus()
-                            showHealthDialog = true
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Check Services Status",
-                            tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
+                        Text(
+                            text = if (isSpeaking) "Speaking..." else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF)
                         )
                     }
 
-                    IconButton(
-                        onClick = {
-                            continuousMode = !continuousMode
-                            voiceManager.isContinuousModeEnabled = continuousMode
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Hearing,
-                            contentDescription = "Hands-free Mode",
-                            tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showSettingsDialog = true }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
+                    // Combined Center Tabs
+                    EngineSelectorTabs(
+                        currentMode = currentMode,
+                        onSelectMode = { viewModel.setMode(it) }
+                    )
 
-            // ENGINE SELECTOR: Direct Toggle between Ollama and Claude Code
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Surface(
-                    color = Color(0x1AFFFFFF),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Color(0x22FFFFFF))
-                ) {
+                    // Right Action Buttons
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 8.dp)
                     ) {
-                        // Option 1: Ollama
-                        EngineChip(
-                            label = "💬 Ollama",
-                            isSelected = engineMode == AvatarEngineMode.OLLAMA_ONLY,
-                            activeColor = Color(0xFF7C4DFF),
-                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.OLLAMA_ONLY) }
-                        )
+                        // Sneak-Peek Chat Button
+                        Surface(
+                            color = if (showChatPeek) Color(0xFF7C4DFF) else Color(0x2AFFFFFF),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, if (showChatPeek) Color(0xFF00E5FF) else Color(0x33FFFFFF)),
+                            modifier = Modifier.clickable { showChatPeek = !showChatPeek }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.ChatBubble,
+                                    contentDescription = "Chat Peek",
+                                    tint = if (showChatPeek) Color.White else Color(0xFF00E5FF),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    if (showChatPeek) "Close Peek" else "Chat Peek",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
 
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
 
-                        // Option 2: Claude Code
-                        EngineChip(
-                            label = "⚡ Claude Code",
-                            isSelected = engineMode == AvatarEngineMode.CLAUDE_ONLY,
-                            activeColor = Color(0xFF00E5FF),
-                            onClick = { viewModel.setAvatarEngineMode(AvatarEngineMode.CLAUDE_ONLY) }
-                        )
+                        // Status Button
+                        IconButton(
+                            onClick = {
+                                viewModel.checkServicesStatus()
+                                showHealthDialog = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Check Services Status",
+                                tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        // Clear Chat Button
+                        IconButton(
+                            onClick = { showClearConfirmDialog = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Clear Chat",
+                                tint = Color(0xCCFFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        // Hands-free Button
+                        IconButton(
+                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hearing,
+                                contentDescription = "Hands-free Mode",
+                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        // Prominent Settings Button in Landscape
+                        Surface(
+                            color = Color(0x40FFFFFF),
+                            shape = CircleShape,
+                            border = BorderStroke(1.2.dp, Color(0x66FFFFFF)),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { showSettingsDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
+            } else {
+                // PORTRAIT TOP BAR: Pill & Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Color(0x33FFFFFF),
+                        shape = RoundedCornerShape(20.dp),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.clickable { showHealthDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (currentMode == AssistantMode.CLAUDE_CODE) Color(0xFF00FF7F) else Color(0xFF7C4DFF)
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isProcessing) "⚡ Executing: $activeAgent" else if (currentMode == AssistantMode.CLAUDE_CODE) "⚡ Claude Code Mode" else "💬 Chat Mode",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                viewModel.checkServicesStatus()
+                                showHealthDialog = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Check Services Status",
+                                tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showClearConfirmDialog = true }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Clear Chat",
+                                tint = Color(0xCCFFFFFF)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hearing,
+                                contentDescription = "Hands-free Mode",
+                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Surface(
+                            color = Color(0x33FFFFFF),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { showSettingsDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // PORTRAIT ENGINE SELECTOR TABS
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EngineSelectorTabs(
+                        currentMode = currentMode,
+                        onSelectMode = { viewModel.setMode(it) }
+                    )
+                }
             }
+
+            // Scrollable Avatar Body
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
 
             // EXPANDABLE ALERTS DRAWER: Hidden by default, expandable to see all alerts in small font
             if (alerts.isNotEmpty()) {
@@ -326,12 +436,12 @@ fun AvatarScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
             // The Glowing AI Avatar Orb
             Box(
                 modifier = Modifier
-                    .size(200.dp)
+                    .size(if (isLandscape) 130.dp else 200.dp)
                     .clickable {
                         if (isProcessing || isSpeaking) {
                             viewModel.cancelCurrentTask(voiceManager)
@@ -346,7 +456,7 @@ fun AvatarScreen(
                 FuturisticAvatarOrb(
                     state = effectiveState,
                     emotion = avatarEmotion,
-                    isClaude = engineMode == AvatarEngineMode.CLAUDE_ONLY || activeAgent == "Claude",
+                    isClaude = currentMode == AssistantMode.CLAUDE_CODE || activeAgent == "Claude",
                     rmsLevel = rmsLevel
                 )
             }
@@ -368,21 +478,21 @@ fun AvatarScreen(
                     effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
                     else -> Color(0xAAFFFFFF)
                 },
-                fontSize = 13.sp,
+                fontSize = if (isLandscape) 11.5.sp else 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp)
+                modifier = Modifier.padding(top = if (isLandscape) 2.dp else 8.dp)
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
             // Holographic Speech Bubble Card (Always clean, no raw errors)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp, max = 160.dp)
-                    .padding(horizontal = 8.dp),
-                shape = RoundedCornerShape(20.dp),
+                    .heightIn(min = if (isLandscape) 40.dp else 60.dp, max = if (isLandscape) 90.dp else 160.dp)
+                    .padding(horizontal = if (isLandscape) 4.dp else 8.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = Color(0x22FFFFFF),
                 border = BorderStroke(
                     width = 1.dp,
@@ -391,7 +501,7 @@ fun AvatarScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(14.dp)
+                        .padding(if (isLandscape) 8.dp else 14.dp)
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -399,31 +509,31 @@ fun AvatarScreen(
                         Text(
                             text = "\"$spokenText\"",
                             color = Color(0xFF00E5FF),
-                            fontSize = 14.sp,
+                            fontSize = if (isLandscape) 12.sp else 14.sp,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
 
                     Text(
                         text = lastSpokenText,
                         color = Color.White,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
+                        fontSize = if (isLandscape) 12.sp else 14.sp,
+                        lineHeight = if (isLandscape) 17.sp else 20.sp,
                         textAlign = TextAlign.Center,
                         fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 14.dp))
 
             // Action Button: Stop if processing, Mic if idle, Stop Listening & Send if listening
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = if (isLandscape) 4.dp else 12.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
                 if (isProcessing || isSpeaking) {
@@ -432,16 +542,16 @@ fun AvatarScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
-                            .height(52.dp)
+                            .height(if (isLandscape) 40.dp else 52.dp)
                             .shadow(8.dp, CircleShape)
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Stop / Cancel", color = Color.White, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Stop / Cancel", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
                     }
                 } else if (isListening) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
@@ -449,21 +559,21 @@ fun AvatarScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
                             shape = RoundedCornerShape(28.dp),
                             modifier = Modifier
-                                .height(52.dp)
+                                .height(if (isLandscape) 40.dp else 52.dp)
                                 .shadow(8.dp, CircleShape)
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = "Stop Listening", tint = Color.White)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Stop Listening", color = Color.White, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Stop Listening", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
                         }
 
                         OutlinedButton(
                             onClick = { voiceManager.stopListening() },
                             shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier.height(52.dp),
+                            modifier = Modifier.height(if (isLandscape) 40.dp else 52.dp),
                             border = BorderStroke(1.dp, Color(0x66FFFFFF))
                         ) {
-                            Text("Cancel", color = Color.White)
+                            Text("Cancel", color = Color.White, fontSize = if (isLandscape) 12.sp else 14.sp)
                         }
                     }
                 } else {
@@ -472,19 +582,43 @@ fun AvatarScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6200EE)),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
-                            .height(52.dp)
+                            .height(if (isLandscape) 40.dp else 52.dp)
                             .shadow(8.dp, CircleShape)
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             "Tap to Speak",
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isLandscape) 12.sp else 14.sp
                         )
                     }
                 }
             }
+        }
+        }
+
+        // In landscape mode: Floating Chat Peek Overlay
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isLandscape && showChatPeek,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .fillMaxWidth(0.55f)
+                .padding(top = 46.dp, bottom = 4.dp, start = 4.dp)
+        ) {
+            ChatPeekOverlay(
+                messages = messages,
+                isProcessing = isProcessing,
+                thinkingStatus = thinkingStatus,
+                currentMode = currentMode,
+                onCancelTask = { viewModel.cancelCurrentTask(voiceManager) },
+                onClose = { showChatPeek = false },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
@@ -492,6 +626,11 @@ fun AvatarScreen(
         AppSettingsDialog(
             currentIp = hostIp,
             voiceManager = voiceManager,
+            selectedModel = selectedOllamaModel,
+            availableModels = availableOllamaModels,
+            isSyncingModels = isSyncingModels,
+            onSelectModel = { viewModel.setOllamaModel(it) },
+            onSyncModels = { viewModel.syncOllamaModels() },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )
@@ -505,26 +644,28 @@ fun AvatarScreen(
             onRefresh = { viewModel.checkServicesStatus() }
         )
     }
-}
 
-@Composable
-private fun EngineChip(
-    label: String,
-    isSelected: Boolean,
-    activeColor: Color,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = if (isSelected) activeColor else Color.Transparent,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.clickable { onClick() }
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) Color.White else Color(0xAAFFFFFF),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("Clear Chat Conversation?", fontWeight = FontWeight.Bold) },
+            text = { Text("This will erase all chat messages and reset the context session for a fresh start.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearChat(voiceManager)
+                        showClearConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
+                ) {
+                    Text("Clear Chat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

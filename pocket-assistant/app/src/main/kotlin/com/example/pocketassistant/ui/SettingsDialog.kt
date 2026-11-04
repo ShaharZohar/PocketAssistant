@@ -1,10 +1,14 @@
 package com.example.pocketassistant.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,6 +24,11 @@ import com.example.pocketassistant.voice.VoiceManager
 fun AppSettingsDialog(
     currentIp: String,
     voiceManager: VoiceManager,
+    selectedModel: String,
+    availableModels: List<String>,
+    isSyncingModels: Boolean,
+    onSelectModel: (String) -> Unit,
+    onSyncModels: () -> Unit,
     onDismiss: () -> Unit,
     onSaveIp: (String) -> Unit
 ) {
@@ -54,7 +63,7 @@ fun AppSettingsDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Tailscale IP: 100.99.93.43\nLAN Wi-Fi IP: 10.218.75.9\nEmulator Host: 10.0.2.2",
+                    "Tailscale: 100.99.93.43 • LAN: 192.168.68.105",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
@@ -68,7 +77,7 @@ fun AppSettingsDialog(
                         label = { Text("Tailscale", fontSize = 11.sp) }
                     )
                     SuggestionChip(
-                        onClick = { tempIp = "10.218.75.9" },
+                        onClick = { tempIp = "192.168.68.105" },
                         label = { Text("Wi-Fi LAN", fontSize = 11.sp) }
                     )
                     SuggestionChip(
@@ -85,11 +94,107 @@ fun AppSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Section 2: Chat Model Selection
                 Spacer(modifier = Modifier.height(18.dp))
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Section 2: Real & Natural Reading Voice
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "🧠 Chat Model",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(
+                        onClick = onSyncModels,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        if (isSyncingModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = "Sync Models",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Choose which local model powers chat responses:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                availableModels.forEach { modelName ->
+                    val isSelected = modelName == selectedModel
+                    Surface(
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable { onSelectModel(modelName) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { onSelectModel(modelName) }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = modelName,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 13.5.sp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (isSelected) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        "Active",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Section 3: Natural Reading Voice
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

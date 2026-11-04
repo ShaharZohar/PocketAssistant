@@ -43,7 +43,8 @@ import com.example.pocketassistant.voice.VoiceManager
 @Composable
 fun AssistantScreen(
     viewModel: AssistantViewModel,
-    voiceManager: VoiceManager
+    voiceManager: VoiceManager,
+    isLandscape: Boolean = false
 ) {
     val messages by viewModel.messages.collectAsState()
     val isProcessing by viewModel.isProcessing.collectAsState()
@@ -59,12 +60,12 @@ fun AssistantScreen(
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
     val spokenText by voiceManager.spokenText.collectAsState()
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
+    val continuousMode by voiceManager.isContinuousMode.collectAsState()
 
     var textInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
-    var continuousMode by remember { mutableStateOf(voiceManager.isContinuousModeEnabled) }
 
     val listState = rememberLazyListState()
 
@@ -72,28 +73,6 @@ fun AssistantScreen(
     LaunchedEffect(messages.size, isProcessing) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
-        }
-    }
-
-    DisposableEffect(voiceManager) {
-        voiceManager.onSpeechCompletedListener = {
-            if (voiceManager.isContinuousModeEnabled && !voiceManager.isListening.value) {
-                voiceManager.startListening()
-            }
-        }
-        onDispose {
-            voiceManager.onSpeechCompletedListener = null
-        }
-    }
-
-    DisposableEffect(voiceManager) {
-        voiceManager.onSpeechFinishedListener = { text ->
-            if (text.isNotBlank()) {
-                viewModel.submitPrompt(text, voiceManager)
-            }
-        }
-        onDispose {
-            voiceManager.onSpeechFinishedListener = null
         }
     }
 
@@ -110,7 +89,10 @@ fun AssistantScreen(
                 )
             )
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(
+                horizontal = if (isLandscape) 8.dp else 12.dp,
+                vertical = if (isLandscape) 2.dp else 6.dp
+            )
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
@@ -119,14 +101,14 @@ fun AssistantScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = if (isLandscape) 2.dp else 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Pocket AI Assistant",
-                        fontSize = 17.sp,
+                        "Zull Assistant",
+                        fontSize = if (isLandscape) 15.sp else 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
@@ -161,8 +143,7 @@ fun AssistantScreen(
 
                     // Hands-free Mode
                     IconButton(onClick = {
-                        continuousMode = !continuousMode
-                        voiceManager.isContinuousModeEnabled = continuousMode
+                        voiceManager.isContinuousModeEnabled = !continuousMode
                     }) {
                         Icon(
                             imageVector = Icons.Default.Hearing,
@@ -171,135 +152,41 @@ fun AssistantScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.width(4.dp))
+
                     // Host Settings
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Host Settings", tint = Color.White)
+                    Surface(
+                        color = Color(0x33FFFFFF),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable { showSettingsDialog = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "Host Settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
-                // Mode Selector Pill (Ollama Chat vs Claude Code)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    FilterChip(
-                        selected = currentMode == AssistantMode.OLLAMA_CHAT,
-                        onClick = { viewModel.setMode(AssistantMode.OLLAMA_CHAT) },
-                        label = { Text("💬 Ollama Chat") },
-                        modifier = Modifier.padding(end = 8.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0x337C4DFF),
-                            selectedLabelColor = Color(0xFF00E5FF)
-                        )
-                    )
-                    FilterChip(
-                        selected = currentMode == AssistantMode.CLAUDE_CODE,
-                        onClick = { viewModel.setMode(AssistantMode.CLAUDE_CODE) },
-                        label = { Text("⚡ Claude Code") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0x3300E5FF),
-                            selectedLabelColor = Color(0xFF00E5FF)
-                        )
-                    )
-                }
-
-                // Ollama Model Sync & Selection (when in Ollama Chat mode)
-                if (currentMode == AssistantMode.OLLAMA_CHAT) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        var expandedModelMenu by remember { mutableStateOf(false) }
-
-                        Box {
-                            Surface(
-                                color = Color(0x22FFFFFF),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, Color(0x337C4DFF)),
-                                modifier = Modifier.clickable { expandedModelMenu = true }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("🧠 Model: ", fontSize = 12.sp, color = Color(0xAAFFFFFF))
-                                    Text(
-                                        selectedOllamaModel,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF00E5FF)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("▼", fontSize = 10.sp, color = Color(0xAAFFFFFF))
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = expandedModelMenu,
-                                onDismissRequest = { expandedModelMenu = false }
-                            ) {
-                                availableOllamaModels.forEach { modelName ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    modelName,
-                                                    fontWeight = if (modelName == selectedOllamaModel) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (modelName == selectedOllamaModel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                                )
-                                                if (modelName == selectedOllamaModel) {
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Icon(
-                                                        Icons.Default.Check,
-                                                        contentDescription = "Selected",
-                                                        modifier = Modifier.size(16.dp),
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            viewModel.setOllamaModel(modelName)
-                                            expandedModelMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Sync Models Button
-                        IconButton(
-                            onClick = { viewModel.syncOllamaModels() },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            if (isSyncingModels) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF00E5FF)
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = "Sync Models from Ollama",
-                                    tint = Color(0xFF00E5FF),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+            // Mode Selector Capsule Tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EngineSelectorTabs(
+                    currentMode = currentMode,
+                    onSelectMode = { viewModel.setMode(it) }
+                )
+            }
 
                 // Chat Feed with distinct styling
                 LazyColumn(
@@ -307,11 +194,11 @@ fun AssistantScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = if (isLandscape) 4.dp else 12.dp),
                     reverseLayout = false
                 ) {
                     items(messages) { msg ->
-                        MessageBubble(msg, selectedOllamaModel)
+                        MessageBubble(msg)
                         Spacer(modifier = Modifier.height(10.dp))
                     }
 
@@ -442,6 +329,11 @@ fun AssistantScreen(
         AppSettingsDialog(
             currentIp = hostIp,
             voiceManager = voiceManager,
+            selectedModel = selectedOllamaModel,
+            availableModels = availableOllamaModels,
+            isSyncingModels = isSyncingModels,
+            onSelectModel = { viewModel.setOllamaModel(it) },
+            onSyncModels = { viewModel.syncOllamaModels() },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )
@@ -485,7 +377,7 @@ fun AssistantScreen(
  * Visual differentiation between Ollama, Claude, and User.
  */
 @Composable
-fun MessageBubble(msg: DisplayMessage, selectedModel: String = "qwen2.5:7b") {
+fun MessageBubble(msg: DisplayMessage) {
     val isUser = msg.sender == "You"
     val isClaude = msg.sender == "Claude" || msg.isTerminal
 
@@ -564,7 +456,7 @@ fun MessageBubble(msg: DisplayMessage, selectedModel: String = "qwen2.5:7b") {
                 }
             }
         } else {
-            // Ollama Local Card
+            // Chat Message Card
             Surface(
                 color = Color(0x331C1445),
                 shape = RoundedCornerShape(16.dp),
@@ -578,23 +470,25 @@ fun MessageBubble(msg: DisplayMessage, selectedModel: String = "qwen2.5:7b") {
                         modifier = Modifier.padding(bottom = 6.dp)
                     ) {
                         Text(
-                            text = "🦙 Ollama Local",
+                            text = "💬 Chat",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF00E5FF)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = Color(0x3300E5FF),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = selectedModel,
-                                fontSize = 10.sp,
-                                color = Color(0xFF00E5FF),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        if (!msg.modelName.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0x3300E5FF),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = msg.modelName,
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF00E5FF),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 

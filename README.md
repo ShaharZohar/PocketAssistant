@@ -38,10 +38,7 @@ A production-grade, multi-agent development environment that unifies:
 ## ⚡ Quick Start
 
 ### 1. Set this folder as your active workspace
-Open Antigravity and open folder:
-```text
-/Users/shahar/.gemini/antigravity/scratch/hybrid-workspace
-```
+Open Antigravity and open the repository root folder.
 
 ### 2. Verify Your Environment
 Run the diagnostic script from your terminal:
@@ -94,5 +91,6 @@ bash scripts/run-claude-ollama.sh qwen2.5:7b
 - `scripts/check-environment.sh` — Environment health-check script.
 - `scripts/run-claude-ollama.sh` — Claude Code launcher supporting hybrid and 100% local modes.
 - `scripts/delegate-ollama.py` — Standalone zero-dependency Python CLI to query local Ollama models.
+- `pocket-assistant/` — **Zull Assistant (Pocket AI Assistant)** Android app (Kotlin / Jetpack Compose) supporting voice, AI avatar, split landscape layout, and Tailscale remote connectivity.
 - `package.json` — Convenience scripts for package management and testing.
 

@@ -143,7 +143,7 @@ def main():
         'mipmap-xxxhdpi': 192,
     }
 
-    base_res = '/Users/shahar/.gemini/antigravity/scratch/hybrid-workspace/pocket-assistant/app/src/main/res'
+    base_res = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'pocket-assistant', 'app', 'src', 'main', 'res')
     
     # Generate high-res 512x512 master PNG
     master_png_path = '/tmp/master_icon.png'

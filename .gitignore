@@ -1,6 +1,40 @@
+# Python & virtual environments
 .venv/
 .venv*
-**/build/
-.gradle/
-*.log
+__pycache__/
+*.py[cod]
+*$py.class
 
+# Android & Gradle
+.gradle/
+**/build/
+local.properties
+**/local.properties
+*.iml
+.idea/
+**/.idea/
+.cxx/
+**/captures/
+
+# Secrets, keys, and credentials
+*.key
+*.keystore
+*.jks
+*.p12
+*.pem
+*.env
+*.env.*
+!.env.example
+*.token
+*credential*
+credentials.json
+google-services.json
+GoogleService-Info.plist
+
+# System & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.log
+PocketAssistant.apk

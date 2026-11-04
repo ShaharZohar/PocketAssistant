@@ -2,18 +2,22 @@ package com.example.pocketassistant
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
@@ -21,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +35,8 @@ import com.example.pocketassistant.ui.AssistantViewModel
 import com.example.pocketassistant.ui.AvatarScreen
 import com.example.pocketassistant.ui.theme.PocketAssistantTheme
 import com.example.pocketassistant.voice.VoiceManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -52,71 +59,100 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             PocketAssistantTheme {
+                val configuration = LocalConfiguration.current
+                val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                 var selectedTab by remember { mutableStateOf(0) }
+                val continuousMode by voiceManager.isContinuousMode.collectAsState()
+                val coroutineScope = rememberCoroutineScope()
+
+                // Global speech listeners: active in both portrait and landscape
+                DisposableEffect(voiceManager, continuousMode) {
+                    voiceManager.onSpeechFinishedListener = { prompt ->
+                        if (prompt.isNotBlank()) {
+                            viewModel.submitPrompt(prompt, voiceManager)
+                        }
+                    }
+                    voiceManager.onSpeechCompletedListener = {
+                        if (continuousMode && !viewModel.isProcessing.value) {
+                            coroutineScope.launch {
+                                delay(500)
+                                if (voiceManager.isContinuousModeEnabled && !viewModel.isProcessing.value && !voiceManager.isListening.value) {
+                                    voiceManager.startListening(inactivityTimeoutMillis = 8000L)
+                                }
+                            }
+                        }
+                    }
+                    onDispose {
+                        voiceManager.onSpeechFinishedListener = null
+                        voiceManager.onSpeechCompletedListener = null
+                    }
+                }
 
                 Scaffold(
                     bottomBar = {
-                        Surface(
-                            color = Color(0xFF090714),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            NavigationBar(
-                                modifier = Modifier
-                                    .navigationBarsPadding()
-                                    .height(54.dp),
-                                containerColor = Color.Transparent,
-                                tonalElevation = 0.dp
+                        if (!isLandscape) {
+                            Surface(
+                                color = Color(0xFF090714),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = {
-                                        Icon(
-                                            Icons.Default.ChatBubble,
-                                            contentDescription = "Studio Feed",
-                                            modifier = Modifier.size(18.dp)
+                                NavigationBar(
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .height(54.dp),
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    NavigationBarItem(
+                                        selected = selectedTab == 0,
+                                        onClick = { selectedTab = 0 },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.ChatBubble,
+                                                contentDescription = "Studio Feed",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "Studio Feed",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00E5FF),
+                                            selectedTextColor = Color(0xFF00E5FF),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00E5FF)
                                         )
-                                    },
-                                    label = {
-                                        Text(
-                                            "Studio Feed",
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0x77FFFFFF),
-                                        unselectedTextColor = Color(0x77FFFFFF),
-                                        indicatorColor = Color(0x2E00E5FF)
                                     )
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = "AI Avatar",
-                                            modifier = Modifier.size(18.dp)
+                                    NavigationBarItem(
+                                        selected = selectedTab == 1,
+                                        onClick = { selectedTab = 1 },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.AutoAwesome,
+                                                contentDescription = "AI Avatar",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "AI Avatar",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00E5FF),
+                                            selectedTextColor = Color(0xFF00E5FF),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00E5FF)
                                         )
-                                    },
-                                    label = {
-                                        Text(
-                                            "AI Avatar",
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0x77FFFFFF),
-                                        unselectedTextColor = Color(0x77FFFFFF),
-                                        indicatorColor = Color(0x2E00E5FF)
                                     )
-                                )
+                                }
                             }
                         }
                     }
@@ -126,16 +162,27 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (selectedTab == 0) {
-                            AssistantScreen(
-                                viewModel = viewModel,
-                                voiceManager = voiceManager
-                            )
-                        } else {
+                        if (isLandscape) {
+                            // Full-screen AI Avatar with Chat Peek button in landscape
                             AvatarScreen(
                                 viewModel = viewModel,
-                                voiceManager = voiceManager
+                                voiceManager = voiceManager,
+                                isLandscape = true
                             )
+                        } else {
+                            if (selectedTab == 0) {
+                                AssistantScreen(
+                                    viewModel = viewModel,
+                                    voiceManager = voiceManager,
+                                    isLandscape = false
+                                )
+                            } else {
+                                AvatarScreen(
+                                    viewModel = viewModel,
+                                    voiceManager = voiceManager,
+                                    isLandscape = false
+                                )
+                            }
                         }
                     }
                 }
