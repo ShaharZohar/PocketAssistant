@@ -13,6 +13,9 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
   }
 
   buildTypes {
@@ -94,4 +97,7 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // Sherpa-ONNX On-Device Speech Recognition (ivrit.ai)
+  implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.1.aar"))
 }

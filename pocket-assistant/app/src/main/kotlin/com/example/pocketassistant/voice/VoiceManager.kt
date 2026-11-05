@@ -14,6 +14,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +35,16 @@ data class VoiceOption(
 
 class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
+    companion object {
+        private const val TAG = "VoiceManager"
+        const val STT_AUTO = "auto"
+        const val STT_IVRIT_ONNX = "ivrit_onnx"
+        const val VOICE_AUTO = "auto"
+    }
+
     private val prefs = context.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE)
+
+    val sherpaRecognizer = SherpaHebrewRecognizer(context)
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -58,14 +68,18 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         get() = _isContinuousMode.value
         set(value) { _isContinuousMode.value = value }
 
+    // STT Engine choice: "auto" (Native Bilingual) vs "ivrit_onnx" (Sherpa-ONNX on-device)
+    private val _sttEngine = MutableStateFlow(prefs.getString("stt_engine", STT_AUTO) ?: STT_AUTO)
+    val sttEngine: StateFlow<String> = _sttEngine.asStateFlow()
+
     // Voice custom persona & settings
     private val _availableVoices = MutableStateFlow<List<VoiceOption>>(emptyList())
     val availableVoices: StateFlow<List<VoiceOption>> = _availableVoices.asStateFlow()
 
-    private val _selectedVoiceName = MutableStateFlow(prefs.getString("selected_voice", "") ?: "")
+    private val _selectedVoiceName = MutableStateFlow(prefs.getString("selected_voice", VOICE_AUTO) ?: VOICE_AUTO)
     val selectedVoiceName: StateFlow<String> = _selectedVoiceName.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(prefs.getFloat("speech_rate", 1.08f))
+    private val _speechRate = MutableStateFlow(prefs.getFloat("speech_rate", 1.05f))
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
     private val _speechPitch = MutableStateFlow(prefs.getFloat("speech_pitch", 1.0f))
@@ -88,6 +102,41 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     init {
         initTtsEngine()
         initSpeechRecognizer()
+        setupSherpaListeners()
+    }
+
+    private fun setupSherpaListeners() {
+        sherpaRecognizer.onSpeechFinishedListener = { text ->
+            if (_sttEngine.value == STT_IVRIT_ONNX) {
+                _isListening.value = false
+                _spokenText.value = text
+                triggerHapticFeedback()
+                onSpeechFinishedListener?.invoke(text)
+            }
+        }
+
+        // Bridge Sherpa state flows to VoiceManager state flows when in ivrit_onnx mode
+        scope.launch {
+            sherpaRecognizer.isRecording.collect { recording ->
+                if (_sttEngine.value == STT_IVRIT_ONNX) {
+                    _isListening.value = recording
+                }
+            }
+        }
+        scope.launch {
+            sherpaRecognizer.spokenText.collect { text ->
+                if (_sttEngine.value == STT_IVRIT_ONNX && text.isNotBlank()) {
+                    _spokenText.value = text
+                }
+            }
+        }
+        scope.launch {
+            sherpaRecognizer.normalizedRms.collect { rms ->
+                if (_sttEngine.value == STT_IVRIT_ONNX) {
+                    _normalizedRms.value = rms
+                }
+            }
+        }
     }
 
     private fun initTtsEngine() {
@@ -121,15 +170,25 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    fun setSttEngine(engine: String) {
+        _sttEngine.value = engine
+        prefs.edit().putString("stt_engine", engine).apply()
+    }
+
+    /**
+     * Loads, categorizes, and strictly deduplicates voices.
+     * Combines high-fidelity Hebrew (עברית) and English personas.
+     */
     private fun loadAvailableVoices() {
         val allVoices = tts?.voices ?: emptySet()
-        val englishVoices = allVoices.filter { voice ->
-            voice.locale.language.equals("en", ignoreCase = true) &&
+        val installedVoices = allVoices.filter { voice ->
+            val lang = voice.locale.language.lowercase()
+            (lang == "en" || lang == "he" || lang == "iw") &&
             !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
         }
 
-        val options = englishVoices.map { v ->
-            val (displayName, gender) = mapVoiceDisplayName(v.name)
+        val mapped = installedVoices.map { v ->
+            val (displayName, gender) = mapVoiceDisplayName(v)
             val isNeural = v.quality >= Voice.QUALITY_HIGH || v.name.contains("network") || v.name.contains("neural")
             VoiceOption(
                 name = v.name,
@@ -137,26 +196,65 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 genderHint = gender,
                 isNeural = isNeural
             )
-        }.distinctBy { it.name }
-        .sortedWith(compareByDescending<VoiceOption> { it.isNeural }.thenBy { it.displayName })
+        }
 
-        _availableVoices.value = options
+        // Deduplicate strictly by displayName and select the best neural option per persona
+        val distinctPersonas = mapped
+            .groupBy { it.displayName }
+            .map { (_, group) ->
+                group.maxWithOrNull(
+                    compareBy<VoiceOption> { it.isNeural }
+                        .thenBy { it.name.contains("network") }
+                ) ?: group.first()
+            }
+            .sortedWith(
+                compareBy<VoiceOption> {
+                    when {
+                        it.displayName.startsWith("🇮🇱") -> 0
+                        it.displayName.startsWith("🇺🇸") -> 1
+                        else -> 2
+                    }
+                }.thenByDescending { it.isNeural }
+                 .thenBy { it.displayName }
+            )
+
+        // Include the bilingual auto-detect persona at top
+        val autoOption = VoiceOption(
+            name = VOICE_AUTO,
+            displayName = "✨ Auto-Detect Language (Bilingual AI)",
+            genderHint = "Auto",
+            isNeural = true
+        )
+
+        _availableVoices.value = listOf(autoOption) + distinctPersonas
     }
 
-    private fun mapVoiceDisplayName(voiceName: String): Pair<String, String> {
-        val lower = voiceName.lowercase()
+    private fun mapVoiceDisplayName(voice: Voice): Pair<String, String> {
+        val lang = voice.locale.language.lowercase()
+        val lower = voice.name.lowercase()
+
+        if (lang == "he" || lang == "iw") {
+            return when {
+                lower.contains("male") || lower.contains("tpd") || lower.contains("iob") || lower.contains("heb-m") ->
+                    Pair("🇮🇱 עברית - קול גברי טבעי (Natural Male)", "Male")
+                else ->
+                    Pair("🇮🇱 עברית - קול נשי טבעי (Natural Female)", "Female")
+            }
+        }
+
         return when {
-            lower.contains("sfg") -> Pair("Natural Warm Female (Neural)", "Female")
-            lower.contains("tpd") -> Pair("Natural Conversational Male (Neural)", "Male")
-            lower.contains("iom") -> Pair("Natural Expressive Female (Neural)", "Female")
-            lower.contains("iob") -> Pair("Natural Studio Male (Neural)", "Male")
-            lower.contains("iol") -> Pair("Natural Calm Female (Neural)", "Female")
-            lower.contains("tpc") -> Pair("Natural Deep Male (Neural)", "Male")
-            lower.contains("female") -> Pair("Natural Female", "Female")
-            lower.contains("male") -> Pair("Natural Male", "Male")
+            lower.contains("sfg") -> Pair("🇺🇸 English - Warm Natural Female", "Female")
+            lower.contains("tpd") -> Pair("🇺🇸 English - Conversational Male", "Male")
+            lower.contains("iom") -> Pair("🇺🇸 English - Expressive Female", "Female")
+            lower.contains("iob") -> Pair("🇺🇸 English - Studio Deep Male", "Male")
+            lower.contains("iol") -> Pair("🇺🇸 English - Calm Natural Female", "Female")
+            lower.contains("tpc") -> Pair("🇺🇸 English - Deep Natural Male", "Male")
+            lower.contains("female") -> Pair("🇺🇸 English - Natural Female", "Female")
+            lower.contains("male") -> Pair("🇺🇸 English - Natural Male", "Male")
             else -> {
-                val clean = voiceName.replace("en-us-x-", "").replace("-local", "").replace("-network", "")
-                Pair("Voice $clean", "Neutral")
+                val clean = voice.name.replace("en-us-x-", "").replace("he-il-x-", "").replace("-local", "").replace("-network", "")
+                val flag = if (lang == "he" || lang == "iw") "🇮🇱 " else "🇺🇸 "
+                Pair("$flag Voice $clean", "Neutral")
             }
         }
     }
@@ -166,10 +264,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         val targetName = _selectedVoiceName.value
         val allVoices = tts?.voices ?: emptySet()
 
-        if (targetName.isNotBlank()) {
+        if (targetName.isNotBlank() && targetName != VOICE_AUTO) {
             val matching = allVoices.find { it.name == targetName }
             if (matching != null) {
                 tts?.voice = matching
+                tts?.language = matching.locale
             }
         } else {
             selectDefaultNeuralVoice(allVoices)
@@ -180,27 +279,67 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun selectDefaultNeuralVoice(allVoices: Set<Voice>) {
-        val englishVoices = allVoices.filter {
-            it.locale.language.equals("en", ignoreCase = true) &&
-            !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+        val defaultLocale = Locale.getDefault()
+        val isDefaultHebrew = defaultLocale.language.equals("he", ignoreCase = true) || defaultLocale.language.equals("iw", ignoreCase = true)
+
+        val candidateVoices = allVoices.filter {
+            val lang = it.locale.language.lowercase()
+            val matchesLang = if (isDefaultHebrew) (lang == "he" || lang == "iw") else lang == "en"
+            matchesLang && !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
         }
 
-        val preferred = listOf("sfg", "tpd", "iom", "iob", "network")
+        val preferred = listOf("sfg", "tpd", "iom", "network", "he-il")
         var chosen: Voice? = null
         for (pref in preferred) {
-            chosen = englishVoices.find { it.name.contains(pref, ignoreCase = true) }
+            chosen = candidateVoices.find { it.name.contains(pref, ignoreCase = true) }
             if (chosen != null) break
         }
 
         if (chosen == null) {
-            chosen = englishVoices.firstOrNull { it.quality >= Voice.QUALITY_HIGH }
-                ?: englishVoices.firstOrNull()
+            chosen = candidateVoices.firstOrNull { it.quality >= Voice.QUALITY_HIGH }
+                ?: candidateVoices.firstOrNull()
+                ?: allVoices.firstOrNull { !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
         }
 
         if (chosen != null) {
             tts?.voice = chosen
-            _selectedVoiceName.value = chosen.name
-            prefs.edit().putString("selected_voice", chosen.name).apply()
+            tts?.language = chosen.locale
+        }
+    }
+
+    /**
+     * Ensures the TTS engine is configured for the language of the upcoming text.
+     * When speaking Hebrew text, it dynamically switches to a Hebrew neural voice.
+     */
+    private fun adjustVoiceForText(text: String) {
+        val isHebrew = HebrewDiacritizerService.containsHebrew(text)
+        val allVoices = tts?.voices ?: emptySet()
+
+        if (_selectedVoiceName.value == VOICE_AUTO || _selectedVoiceName.value.isBlank()) {
+            if (isHebrew) {
+                val hebrewVoice = allVoices.find {
+                    (it.locale.language == "he" || it.locale.language == "iw") &&
+                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                }
+                if (hebrewVoice != null) {
+                    tts?.voice = hebrewVoice
+                    tts?.language = hebrewVoice.locale
+                } else {
+                    tts?.language = Locale("he", "IL")
+                }
+            } else {
+                val englishVoice = allVoices.find {
+                    it.locale.language == "en" &&
+                    (it.name.contains("sfg") || it.name.contains("tpd") || it.name.contains("network")) &&
+                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                } ?: allVoices.find { it.locale.language == "en" }
+                if (englishVoice != null) {
+                    tts?.voice = englishVoice
+                    tts?.language = englishVoice.locale
+                } else {
+                    tts?.language = Locale.US
+                }
+            }
         }
     }
 
@@ -222,16 +361,39 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         tts?.setPitch(pitch)
     }
 
-    fun previewVoice(sampleText: String = "Hello! I am your AI assistant. This is my natural voice.") {
+    fun previewVoice(sampleText: String? = null) {
         stopSpeaking()
         applyVoiceSettings()
-        val cleaned = cleanTextForSpeech(sampleText)
-        val id = "preview_${System.currentTimeMillis()}"
-        tts?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, id)
+
+        val textToSpeak = sampleText ?: run {
+            val isHebrewPersona = _selectedVoiceName.value.contains("he-il", ignoreCase = true) ||
+                                  _selectedVoiceName.value.contains("iw", ignoreCase = true) ||
+                                  _selectedVoiceName.value == VOICE_AUTO
+            if (isHebrewPersona) {
+                "שלום! אני העוזר האישי שלך. איך אני יכול לעזור לך היום?"
+            } else {
+                "Hello! I am your AI assistant. This is my natural voice."
+            }
+        }
+
+        Log.i(TAG, "previewVoice triggered with text: '$textToSpeak'")
+
+        scope.launch {
+            val cleaned = cleanTextForSpeech(textToSpeak)
+            val vocalized = if (HebrewDiacritizerService.containsHebrew(cleaned)) {
+                HebrewDiacritizerService.vocalizeWithNikud(cleaned)
+            } else {
+                cleaned
+            }
+            adjustVoiceForText(vocalized)
+            val id = "preview_${System.currentTimeMillis()}"
+            val res = tts?.speak(vocalized, TextToSpeech.QUEUE_FLUSH, null, id)
+            Log.i(TAG, "previewVoice speak called with: '$vocalized', result code: $res")
+        }
     }
 
     /**
-     * Cleans markdown and technical symbols so speech sounds human, fluid, and non-robotic.
+     * Cleans markdown, emojis, and technical symbols so speech sounds human, fluid, and non-robotic.
      */
     fun cleanTextForSpeech(raw: String): String {
         var text = raw
@@ -243,7 +405,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         text = text.replace(Regex("https?://\\S+"), " web link ")
         text = text.replace(Regex("^[\\s]*[-*•]\\s*", RegexOption.MULTILINE), "")
         text = text.replace(Regex("\\[\\d+\\]"), "")
-        text = text.replace(Regex("[\\p{So}\\p{Cn}]"), "")
+        // Remove emoji and unassigned unicode symbols that cause robotic pauses
+        text = text.replace(Regex("[\\p{So}\\p{Sk}\\p{Cn}]"), "")
         return text.replace(Regex("\\s+"), " ").trim()
     }
 
@@ -301,10 +464,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     private fun createRecognitionListener() = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            Log.i(TAG, "SpeechRecognizer onReadyForSpeech")
             _isListening.value = true
         }
 
         override fun onBeginningOfSpeech() {
+            Log.i(TAG, "SpeechRecognizer onBeginningOfSpeech")
             stopSpeaking()
             inactivityTimerJob?.cancel()
         }
@@ -320,16 +485,16 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
-            // Keep listening state active while Android processes the speech audio
+            Log.i(TAG, "SpeechRecognizer onEndOfSpeech")
             _normalizedRms.value = 0f
         }
 
         override fun onError(error: Int) {
+            Log.w(TAG, "SpeechRecognizer onError: code=$error")
             inactivityTimerJob?.cancel()
             _normalizedRms.value = 0f
             _isListening.value = false
 
-            // If client or recognizer busy, recreate speech recognizer cleanly
             if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                 scope.launch {
                     delay(300)
@@ -337,7 +502,6 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 }
             }
 
-            // If speech was already recognized via partial results before timeout/no_match, deliver it!
             val textSoFar = _spokenText.value.trim()
             if (textSoFar.isNotBlank() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                 triggerHapticFeedback()
@@ -352,6 +516,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val recognizedText = matches?.firstOrNull()?.trim() ?: _spokenText.value.trim()
+            Log.i(TAG, "SpeechRecognizer onResults: '$recognizedText'")
             if (recognizedText.isNotBlank()) {
                 _spokenText.value = recognizedText
                 triggerHapticFeedback()
@@ -364,6 +529,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val partial = matches?.firstOrNull()?.trim() ?: ""
             if (partial.isNotBlank()) {
+                Log.d(TAG, "SpeechRecognizer partial: '$partial'")
                 _spokenText.value = partial
             }
         }
@@ -373,11 +539,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     /**
      * Starts listening with an inactivity timeout.
-     * If the user doesn't say anything within [inactivityTimeoutMillis], listening automatically closes.
-     * When the user speaks and then finishes, speech recognizer automatically stops listening like before,
-     * with extra safety time to prevent cutting off speech mid-sentence.
+     * Automatically handles bilingual Hebrew + English detection via Native SpeechRecognizer
+     * or on-device ivrit.ai streaming via Sherpa-ONNX.
      */
     fun startListening(inactivityTimeoutMillis: Long = 8000L) {
+        Log.i(TAG, "startListening called: sttEngine=${_sttEngine.value}, timeout=$inactivityTimeoutMillis")
         stopSpeaking()
         _spokenText.value = ""
         _isListening.value = true
@@ -387,6 +553,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             inactivityTimerJob = scope.launch {
                 delay(inactivityTimeoutMillis)
                 if (_isListening.value && _spokenText.value.isBlank()) {
+                    Log.i(TAG, "Inactivity timeout reached, stopping listening.")
                     stopListening()
                 }
             }
@@ -394,34 +561,50 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
         triggerHapticFeedback()
 
+        // 1. Try On-Device ivrit.ai via Sherpa-ONNX if selected and ready
+        if (_sttEngine.value == STT_IVRIT_ONNX && sherpaRecognizer.isModelReady()) {
+            val started = sherpaRecognizer.startListening()
+            if (started) {
+                Log.i(TAG, "Sherpa-ONNX listening started successfully")
+                return
+            }
+            Log.w(TAG, "Sherpa-ONNX start failed, falling back to Native SpeechRecognizer")
+        }
+
+        // 2. Native SpeechRecognizer with Bilingual (Hebrew + English) Auto-detection
         try {
             speechRecognizer?.cancel()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                // Extended safety duration so speech is not cut off prematurely during natural pauses
+                // Native bilingual recognition (auto-detects Hebrew and English simultaneously):
+                putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("he-IL", "iw-IL", "en-US"))
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
             }
             speechRecognizer?.startListening(intent)
-        } catch (_: Exception) {
+            Log.i(TAG, "Native SpeechRecognizer started with bilingual config")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error starting native speech recognizer", e)
             _isListening.value = false
         }
     }
 
-    /**
-     * Completes and finalizes speech immediately, submitting whatever text has been recognized.
-     */
     fun finishListeningSession() {
         inactivityTimerJob?.cancel()
         _isListening.value = false
         _normalizedRms.value = 0f
-        try {
-            speechRecognizer?.stopListening()
-        } catch (_: Exception) {}
+
+        if (_sttEngine.value == STT_IVRIT_ONNX) {
+            sherpaRecognizer.stopListening()
+        } else {
+            try {
+                speechRecognizer?.stopListening()
+            } catch (_: Exception) {}
+        }
 
         val fullText = _spokenText.value.trim()
         if (fullText.isNotBlank()) {
@@ -430,13 +613,13 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    /**
-     * Cancels active recording without submitting.
-     */
     fun stopListening() {
         inactivityTimerJob?.cancel()
         _isListening.value = false
         _normalizedRms.value = 0f
+
+        sherpaRecognizer.stopListening()
+
         try {
             speechRecognizer?.stopListening()
             speechRecognizer?.cancel()
@@ -455,9 +638,18 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             val sentenceToSpeak = text.substring(0, cutIndex + 1).trim()
             sentenceBuffer.delete(0, cutIndex + 1)
             val cleaned = cleanTextForSpeech(sentenceToSpeak)
+
             if (cleaned.isNotBlank()) {
-                val id = "utt_${System.currentTimeMillis()}_${activeUtteranceCounter.incrementAndGet()}"
-                tts?.speak(cleaned, TextToSpeech.QUEUE_ADD, null, id)
+                scope.launch {
+                    val vocalized = if (HebrewDiacritizerService.containsHebrew(cleaned)) {
+                        HebrewDiacritizerService.vocalizeWithNikud(cleaned)
+                    } else {
+                        cleaned
+                    }
+                    adjustVoiceForText(vocalized)
+                    val id = "utt_${System.currentTimeMillis()}_${activeUtteranceCounter.incrementAndGet()}"
+                    tts?.speak(vocalized, TextToSpeech.QUEUE_ADD, null, id)
+                }
             }
         }
     }
@@ -466,13 +658,21 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         if (!isTtsReady) return
         val remaining = sentenceBuffer.toString().trim()
         sentenceBuffer.clear()
-        val id = "final_${System.currentTimeMillis()}"
-        lastUtteranceId = id
 
         val cleaned = cleanTextForSpeech(remaining)
         if (cleaned.isNotBlank()) {
-            activeUtteranceCounter.incrementAndGet()
-            tts?.speak(cleaned, TextToSpeech.QUEUE_ADD, null, id)
+            scope.launch {
+                val vocalized = if (HebrewDiacritizerService.containsHebrew(cleaned)) {
+                    HebrewDiacritizerService.vocalizeWithNikud(cleaned)
+                } else {
+                    cleaned
+                }
+                adjustVoiceForText(vocalized)
+                val id = "final_${System.currentTimeMillis()}"
+                lastUtteranceId = id
+                activeUtteranceCounter.incrementAndGet()
+                tts?.speak(vocalized, TextToSpeech.QUEUE_ADD, null, id)
+            }
         } else if (activeUtteranceCounter.get() == 0) {
             if (isContinuousModeEnabled) {
                 scope.launch {
@@ -508,6 +708,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     fun destroy() {
         inactivityTimerJob?.cancel()
+        sherpaRecognizer.destroy()
         speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
