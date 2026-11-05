@@ -238,6 +238,7 @@ class AssistantViewModel(
 
     fun clearChat(voiceManager: VoiceManager? = null) {
         cancelCurrentTask(voiceManager)
+        voiceManager?.resetListeningState()
         chatHistory.clear()
         _messages.value = emptyList()
         _avatarLastSpoken.value = "Chat session cleared. Ready for a new conversation!"

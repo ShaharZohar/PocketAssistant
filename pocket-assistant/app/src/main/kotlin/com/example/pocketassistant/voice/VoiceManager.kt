@@ -51,6 +51,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     val sherpaRecognizer = SherpaHebrewRecognizer(context)
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var isNativeListening = false
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
@@ -459,33 +460,41 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         })
     }
 
-    private fun initSpeechRecognizer() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+    @Synchronized
+    private fun initSpeechRecognizer(forceRecreate: Boolean = false) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            Log.w(TAG, "Speech recognition is not available on this device")
+            return
+        }
+
+        if (speechRecognizer != null && !forceRecreate) {
+            return
+        }
 
         try {
+            speechRecognizer?.setRecognitionListener(null)
             speechRecognizer?.destroy()
-        } catch (_: Exception) {}
-
-        val googleComponent = ComponentName.unflattenFromString(
-            "com.google.android.googlequicksearchbox/com.google.android.voicesearch.serviceapi.GoogleRecognitionService"
-        )
+        } catch (e: Exception) {
+            Log.w(TAG, "Error cleaning up old speech recognizer", e)
+        }
+        speechRecognizer = null
 
         speechRecognizer = try {
-            if (googleComponent != null && isPackageInstalled("com.google.android.googlequicksearchbox")) {
-                SpeechRecognizer.createSpeechRecognizer(context, googleComponent)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            }
-        } catch (_: Exception) {
             SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to create SpeechRecognizer", e)
+            null
         }
 
         speechRecognizer?.setRecognitionListener(createRecognitionListener())
+        isNativeListening = false
+        Log.i(TAG, "SpeechRecognizer initialized successfully")
     }
 
     private fun createRecognitionListener() = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             Log.i(TAG, "SpeechRecognizer onReadyForSpeech")
+            isNativeListening = true
             _isListening.value = true
         }
 
@@ -515,12 +524,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             inactivityTimerJob?.cancel()
             _normalizedRms.value = 0f
             _isListening.value = false
+            isNativeListening = false
 
-            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                scope.launch {
-                    delay(300)
-                    initSpeechRecognizer()
-                }
+            if (error == SpeechRecognizer.ERROR_CLIENT ||
+                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) {
+                initSpeechRecognizer(forceRecreate = true)
             }
 
             val textSoFar = _spokenText.value.trim()
@@ -534,6 +543,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             inactivityTimerJob?.cancel()
             _normalizedRms.value = 0f
             _isListening.value = false
+            isNativeListening = false
 
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val recognizedText = matches?.firstOrNull()?.trim() ?: _spokenText.value.trim()
@@ -598,7 +608,17 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
         // 2. Native SpeechRecognizer configured for high-accuracy Hebrew & English
         try {
-            speechRecognizer?.cancel()
+            if (speechRecognizer == null) {
+                initSpeechRecognizer(forceRecreate = true)
+            }
+
+            if (isNativeListening) {
+                try {
+                    speechRecognizer?.cancel()
+                } catch (_: Exception) {}
+                isNativeListening = false
+            }
+
             val targetLangTag = when (_sttLanguage.value) {
                 STT_LANG_ENGLISH -> "en-US"
                 else -> "he-IL" // Default to Hebrew primary for accurate transcription
@@ -633,10 +653,13 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
             }
             speechRecognizer?.startListening(intent)
+            isNativeListening = true
             Log.i(TAG, "Native SpeechRecognizer started with lang: $targetLangTag (mode=${_sttLanguage.value})")
         } catch (e: Exception) {
             Log.e(TAG, "Error starting native speech recognizer", e)
             _isListening.value = false
+            isNativeListening = false
+            initSpeechRecognizer(forceRecreate = true)
         }
     }
 
@@ -647,10 +670,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
         if (_sttEngine.value == STT_IVRIT_ONNX) {
             sherpaRecognizer.stopListening()
-        } else {
+        } else if (isNativeListening) {
             try {
                 speechRecognizer?.stopListening()
             } catch (_: Exception) {}
+            isNativeListening = false
         }
 
         val fullText = _spokenText.value.trim()
@@ -667,10 +691,18 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
         sherpaRecognizer.stopListening()
 
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
+        if (isNativeListening) {
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {}
+            isNativeListening = false
+        }
+    }
+
+    fun resetListeningState() {
+        stopListening()
+        _spokenText.value = ""
+        _normalizedRms.value = 0f
     }
 
     fun feedTokenToSpeech(token: String) {
@@ -756,7 +788,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     fun destroy() {
         inactivityTimerJob?.cancel()
         sherpaRecognizer.destroy()
-        speechRecognizer?.destroy()
+        try {
+            speechRecognizer?.setRecognitionListener(null)
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        speechRecognizer = null
+        isNativeListening = false
         tts?.stop()
         tts?.shutdown()
     }
