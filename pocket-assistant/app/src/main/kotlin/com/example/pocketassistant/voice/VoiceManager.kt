@@ -563,10 +563,14 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
 
         // 1. Try On-Device ivrit.ai via Sherpa-ONNX if selected and ready
         if (_sttEngine.value == STT_IVRIT_ONNX && sherpaRecognizer.isModelReady()) {
-            val started = sherpaRecognizer.startListening()
-            if (started) {
-                Log.i(TAG, "Sherpa-ONNX listening started successfully")
-                return
+            try {
+                val started = sherpaRecognizer.startListening()
+                if (started) {
+                    Log.i(TAG, "Sherpa-ONNX listening started successfully")
+                    return
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Sherpa-ONNX start failed with error", t)
             }
             Log.w(TAG, "Sherpa-ONNX start failed, falling back to Native SpeechRecognizer")
         }

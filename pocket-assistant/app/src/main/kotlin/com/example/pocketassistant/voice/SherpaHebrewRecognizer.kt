@@ -184,11 +184,12 @@ class SherpaHebrewRecognizer(private val context: Context) {
                 this.enableEndpoint = true
             }
 
-            recognizer = OnlineRecognizer(assetManager = context.assets, config = config)
+            // Note: assetManager must be null when loading from external storage/SD card
+            recognizer = OnlineRecognizer(assetManager = null, config = config)
             Log.i(TAG, "Sherpa-ONNX ivrit.ai recognizer successfully initialized.")
             true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize Sherpa-ONNX", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize Sherpa-ONNX", t)
             false
         }
     }
@@ -278,8 +279,8 @@ class SherpaHebrewRecognizer(private val context: Context) {
                 }
             }
             true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in Sherpa audio recording", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in Sherpa audio recording", t)
             _isRecording.value = false
             false
         }
@@ -312,3 +313,4 @@ class SherpaHebrewRecognizer(private val context: Context) {
         recognizer = null
     }
 }
+
