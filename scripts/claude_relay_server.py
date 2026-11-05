@@ -368,7 +368,10 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             }
         ]
 
-        # Check user intent: did user explicitly ask to search Google or the web?
+        # Determine current date & time for live model grounding
+        current_date_str = time.strftime("%A, %B %d, %Y")
+
+        # Check user intent: did user explicitly or implicitly seek web/current facts?
         last_user_prompt = ""
         for m in reversed(messages):
             if m.get("role") == "user":
@@ -376,14 +379,27 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 break
 
         lower_prompt = last_user_prompt.lower()
+        
+        # Explicit search commands in English or Hebrew
         explicit_search = (
             lower_prompt.startswith("search") or
             lower_prompt.startswith("google") or
             "search google" in lower_prompt or
             "search the web" in lower_prompt or
             "look up on google" in lower_prompt or
-            "google it" in lower_prompt
+            "look up" in lower_prompt or
+            "google it" in lower_prompt or
+            lower_prompt.startswith("חפש") or
+            lower_prompt.startswith("תחפש") or
+            lower_prompt.startswith("חיפוש") or
+            "חפש בגוגל" in lower_prompt or
+            "תחפש בגוגל" in lower_prompt or
+            "בגוגל" in lower_prompt
         )
+
+        # Implicit temporal queries (seeking fresh news, current updates, latest releases)
+        temporal_search = web_search_engine.is_temporal_query(last_user_prompt)
+        should_auto_search = explicit_search or temporal_search
 
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -391,13 +407,65 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.end_headers()
 
-        # If user explicitly asked to search:
-        if explicit_search:
-            clean_q = re.sub(r'^(search\s+(google\s+for|the\s+web\s+for|for)?|google(\s+search)?(\s+for)?|look\s+up\s+on\s+google(\s+for)?)\s*', '', last_user_prompt, flags=re.IGNORECASE).strip()
-            if not clean_q:
-                clean_q = last_user_prompt
+        is_chinese_input = bool(re.search(r'[\u4e00-\u9fff]', last_user_prompt))
 
-            notice = f"🔍 *Searching Google & Web for \"{clean_q}\"...*\n\n"
+        def forward_cleaned_stream(resp_stream):
+            while True:
+                stream_line = resp_stream.readline()
+                if not stream_line:
+                    break
+                if not is_chinese_input:
+                    try:
+                        c_obj = json.loads(stream_line.decode("utf-8"))
+                        msg_obj = c_obj.get("message", {})
+                        tok = msg_obj.get("content", "")
+                        # If model drifts into Chinese characters on non-Chinese conversation, terminate stream cleanly
+                        if tok and re.search(r'[\u4e00-\u9fff]', tok):
+                            done_obj = {"model": model, "done": True}
+                            self.wfile.write((json.dumps(done_obj) + "\n").encode("utf-8"))
+                            self.wfile.flush()
+                            break
+                    except Exception:
+                        pass
+                self.wfile.write(stream_line)
+                self.wfile.flush()
+
+        def clean_search_query(text: str) -> str:
+            cleaned = text.strip()
+            cleaned = re.sub(
+                r'^(can\s+you\s+)?(please\s+)?(tell\s+me|find(\s+out)?|show\s+me|search(\s+for|\s+google\s+for|\s+the\s+web\s+for)?|google(\s+for)?|look\s+up)\s*(about\s+|what\s+is\s+|what\s+are\s+|who\s+is\s+|for\s+)?',
+                '',
+                cleaned,
+                flags=re.IGNORECASE
+            )
+            cleaned = re.sub(
+                r'^(what\s+is\s+the|what\s+are\s+the|what\s+is|what\s+are)\s+',
+                '',
+                cleaned,
+                flags=re.IGNORECASE
+            )
+            cleaned = re.sub(
+                r'^(בבקשה\s+)?(תספר\s+לי|ספר\s+לי|תגיד\s+לי|תמצא\s+לי|חפש(\s+לי)?|תחפש(\s+לי)?|חיפוש)\s*(בגוגל\s+|ברשת\s+)?(על\s+|מה\s+|מי\s+|את\s+)?',
+                '',
+                cleaned,
+                flags=re.IGNORECASE
+            )
+            cleaned = re.sub(
+                r'^(מה\s+הם|מה\s+הן|מהו|מהי|מה\s+זה)\s+',
+                '',
+                cleaned,
+                flags=re.IGNORECASE
+            )
+            cleaned = re.sub(r'^(the\s+|a\s+|an\s+)', '', cleaned, flags=re.IGNORECASE)
+            cleaned = cleaned.strip(' ?.,!:\'\"')
+            return cleaned or text.strip()
+
+        # If user explicitly asked to search OR asked about current/latest/recent info:
+        if should_auto_search:
+            clean_q = clean_search_query(last_user_prompt)
+
+            is_heb = web_search_engine.is_hebrew_text(last_user_prompt)
+            notice = f"🔍 *מחפש בגוגל וברשת עבור \"{clean_q}\"...*\n\n" if is_heb else f"🔍 *Searching Google & Web for \"{clean_q}\"...*\n\n"
             notice_chunk = json.dumps({
                 "model": model,
                 "message": {"role": "assistant", "content": notice},
@@ -412,12 +480,24 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             search_res = web_search_engine.search(clean_q, max_results=4)
             search_md = web_search_engine.format_search_results_markdown(clean_q, search_res)
 
+            if is_heb:
+                system_instruction = (
+                    f"תאריך נוכחי: {current_date_str}.\n"
+                    f"אתה עוזר בינה מלאכותית עם גישה לתוצאות חיפוש עדכניות בזמן אמת מהרשת.\n"
+                    f"שנת 2026 היא השנה הנוכחית. השתמש בתוצאות החיפוש הבאות (הכוללות תאריכי פרסום) "
+                    f"כדי לענות בעברית בלבד בצורה מדויקת, עדכנית ומפורטת, וציין תאריכים ומקורות רלוונטיים:\n\n{search_md}"
+                )
+            else:
+                system_instruction = (
+                    f"Current Date: {current_date_str}.\n"
+                    f"You are a helpful AI assistant with access to real-time live web search results.\n"
+                    f"The current year is 2026. Prioritize the newest, most recently published information from the search results below "
+                    f"over any offline pre-training data. Always state the date/time, version numbers, and cite sources when answering:\n\n{search_md}"
+                )
+
             augmented_msgs = [
-                {
-                    "role": "system",
-                    "content": f"You are a helpful AI assistant. Use the following live web search results to answer the user's question accurately with citations where appropriate:\n\n{search_md}"
-                }
-            ] + messages
+                {"role": "system", "content": system_instruction}
+            ] + [m for m in messages if m.get("role") != "system"]
 
             req_data = {
                 "model": model,
@@ -432,20 +512,23 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             try:
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(req, timeout=120) as resp:
-                    while True:
-                        chunk = resp.read(1024)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        self.wfile.flush()
+                    forward_cleaned_stream(resp)
             except Exception:
                 pass
             return
 
-        # Otherwise: call Ollama with SEARCH_TOOLS enabled
+        # Otherwise: call Ollama with SEARCH_TOOLS enabled and date-grounded system message
+        system_base = (
+            f"Current Date: {current_date_str}. You have access to tools 'web_search' and 'fetch_web_page' "
+            f"to look up current real-world information, documentation, and live news when needed."
+        )
+        augmented_initial_msgs = [
+            {"role": "system", "content": system_base}
+        ] + [m for m in messages if m.get("role") != "system"]
+
         req_data = {
             "model": model,
-            "messages": messages,
+            "messages": augmented_initial_msgs,
             "tools": SEARCH_TOOLS,
             "stream": True
         }
@@ -533,9 +616,11 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     page_text = web_search_engine.fetch_page_text(url, max_chars=3000)
                     tool_results.append(page_text)
 
-            # Pass tool results back to Ollama and stream final response
+            # Pass tool results back to Ollama and stream final response with date grounding
             combined_content = "\n\n".join(tool_results)
-            round2_msgs = list(messages) + [
+            round2_msgs = [
+                {"role": "system", "content": f"Current Date: {current_date_str}. The current year is 2026. Prioritize the newest information from the search results above (which include publication dates). State dates and cite sources where relevant."}
+            ] + [m for m in messages if m.get("role") != "system"] + [
                 tool_call_msg,
                 {
                     "role": "tool",
@@ -554,12 +639,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             )
             try:
                 with opener.open(req2, timeout=120) as resp2:
-                    while True:
-                        line = resp2.readline()
-                        if not line:
-                            break
-                        self.wfile.write(line)
-                        self.wfile.flush()
+                    forward_cleaned_stream(resp2)
             except Exception:
                 pass
 
