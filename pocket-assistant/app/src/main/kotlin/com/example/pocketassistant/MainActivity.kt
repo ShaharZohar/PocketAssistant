@@ -65,25 +65,24 @@ class MainActivity : ComponentActivity() {
                 val continuousMode by voiceManager.isContinuousMode.collectAsState()
                 val coroutineScope = rememberCoroutineScope()
 
-                // Global speech listeners: active in both portrait and landscape
+                // Speech completion listener: only restarts listening if continuous mode is enabled
+                // AND the last message was a voice input (replying to a voice message).
+                // If a message was typed manually, manual flow continues without opening the mic.
                 DisposableEffect(voiceManager, continuousMode) {
-                    voiceManager.onSpeechFinishedListener = { prompt ->
-                        if (prompt.isNotBlank()) {
-                            viewModel.submitPrompt(prompt, voiceManager)
-                        }
-                    }
                     voiceManager.onSpeechCompletedListener = {
                         if (continuousMode && !viewModel.isProcessing.value) {
                             coroutineScope.launch {
                                 delay(500)
-                                if (voiceManager.isContinuousModeEnabled && !viewModel.isProcessing.value && !voiceManager.isListening.value) {
+                                if (voiceManager.isContinuousModeEnabled &&
+                                    !viewModel.isProcessing.value &&
+                                    !voiceManager.isListening.value &&
+                                    viewModel.lastInputSource.value == com.example.pocketassistant.ui.InputSource.VOICE) {
                                     voiceManager.startListening(inactivityTimeoutMillis = 8000L)
                                 }
                             }
                         }
                     }
                     onDispose {
-                        voiceManager.onSpeechFinishedListener = null
                         voiceManager.onSpeechCompletedListener = null
                     }
                 }

@@ -42,6 +42,11 @@ enum class AvatarEmotion {
     CURIOUS
 }
 
+enum class InputSource {
+    MANUAL,
+    VOICE
+}
+
 data class SystemAlert(
     val id: String = UUID.randomUUID().toString(),
     val timestamp: String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
@@ -132,6 +137,10 @@ class AssistantViewModel(
     // Live Agent Processes, Skills & Graph Topology
     private val _systemProcesses = MutableStateFlow<SystemProcessesResponse?>(null)
     val systemProcesses: StateFlow<SystemProcessesResponse?> = _systemProcesses.asStateFlow()
+
+    // Tracks whether the last message was typed manually or spoken via voice
+    private val _lastInputSource = MutableStateFlow(InputSource.MANUAL)
+    val lastInputSource: StateFlow<InputSource> = _lastInputSource.asStateFlow()
 
     private val chatHistory = mutableListOf<ChatMessage>()
     private var currentExecutionJob: Job? = null
@@ -239,6 +248,7 @@ class AssistantViewModel(
     fun clearChat(voiceManager: VoiceManager? = null) {
         cancelCurrentTask(voiceManager)
         voiceManager?.resetListeningState()
+        _lastInputSource.value = InputSource.MANUAL
         chatHistory.clear()
         _messages.value = emptyList()
         _avatarLastSpoken.value = "Chat session cleared. Ready for a new conversation!"
@@ -324,8 +334,14 @@ class AssistantViewModel(
         _avatarEmotion.value = AvatarEmotion.NEUTRAL
     }
 
-    fun submitPrompt(prompt: String, voiceManager: VoiceManager? = null, isAvatarMode: Boolean = false) {
+    fun submitPrompt(
+        prompt: String,
+        voiceManager: VoiceManager? = null,
+        isAvatarMode: Boolean = false,
+        isVoiceInput: Boolean = false
+    ) {
         if (prompt.isBlank()) return
+        _lastInputSource.value = if (isVoiceInput) InputSource.VOICE else InputSource.MANUAL
         if (_isProcessing.value) {
             cancelCurrentTask(voiceManager)
         }

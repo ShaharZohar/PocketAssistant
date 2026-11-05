@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,10 +45,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.delay
@@ -89,6 +93,21 @@ fun AvatarScreen(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showChatPeek by remember { mutableStateOf(false) }
     var showProcessGraphDialog by remember { mutableStateOf(false) }
+
+    var isWalkieTalkieActive by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    // In AI Avatar: when voice recognition ends, auto-submit with isVoiceInput = true
+    DisposableEffect(voiceManager) {
+        voiceManager.onSpeechFinishedListener = { prompt ->
+            if (prompt.isNotBlank()) {
+                viewModel.submitPrompt(prompt, voiceManager, isAvatarMode = true, isVoiceInput = true)
+            }
+        }
+        onDispose {
+            voiceManager.onSpeechFinishedListener = null
+        }
+    }
 
     // Synchronize visual state with voice manager
     val effectiveState = when {
@@ -470,18 +489,46 @@ fun AvatarScreen(
 
             Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
-            // The Glowing AI Avatar Orb
+            // The Glowing AI Avatar Orb (Supports Tap & Walkie-Talkie Long Press)
             Box(
                 modifier = Modifier
                     .size(if (isLandscape) 130.dp else 200.dp)
-                    .clickable {
-                        if (isProcessing || isSpeaking) {
-                            viewModel.cancelCurrentTask(voiceManager)
-                        } else if (isListening) {
-                            voiceManager.finishListeningSession()
-                        } else {
-                            voiceManager.startListening(inactivityTimeoutMillis = 8000L)
-                        }
+                    .pointerInput(isProcessing, isSpeaking, isListening) {
+                        detectTapGestures(
+                            onPress = {
+                                var isLongPress = false
+                                val longPressJob = coroutineScope.launch {
+                                    delay(300)
+                                    if (!isProcessing && !isSpeaking && !voiceManager.isListening.value) {
+                                        isLongPress = true
+                                        isWalkieTalkieActive = true
+                                        voiceManager.startListening(inactivityTimeoutMillis = 0)
+                                    }
+                                }
+
+                                val released = tryAwaitRelease()
+                                longPressJob.cancel()
+
+                                if (isLongPress || isWalkieTalkieActive) {
+                                    isWalkieTalkieActive = false
+                                    if (released) {
+                                        if (voiceManager.isListening.value) {
+                                            voiceManager.finishListeningSession()
+                                        }
+                                    } else {
+                                        voiceManager.stopListening()
+                                    }
+                                } else if (released) {
+                                    if (isProcessing || isSpeaking) {
+                                        viewModel.cancelCurrentTask(voiceManager)
+                                    } else if (isListening) {
+                                        voiceManager.finishListeningSession()
+                                    } else {
+                                        voiceManager.startListening(inactivityTimeoutMillis = 8000L)
+                                    }
+                                }
+                            }
+                        )
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -496,15 +543,17 @@ fun AvatarScreen(
             // State Title
             Text(
                 text = when {
+                    isWalkieTalkieActive -> "📻 Walkie-Talkie Active • Speak while holding, release to send"
                     effectiveState == AvatarVisualState.LISTENING -> {
                         if (spokenText.isBlank()) "Listening... (Speak to reply • 8s timeout)"
-                        else "Listening... (Will auto-send when done speaking)"
+                        else "Listening: \"$spokenText\""
                     }
                     effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
                     effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
-                    else -> "Tap orb or speak to interact"
+                    else -> "Tap orb or hold for walkie-talkie"
                 },
                 color = when {
+                    isWalkieTalkieActive -> Color(0xFFFF5252)
                     effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
                     effectiveState == AvatarVisualState.THINKING -> Color(0xFF00E5FF)
                     effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
@@ -608,49 +657,107 @@ fun AvatarScreen(
                         Text("Stop / Cancel", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
                     }
                 } else if (isListening) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = { voiceManager.finishListeningSession() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                    if (isWalkieTalkieActive) {
+                        Surface(
+                            color = Color(0xFFE53935),
                             shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier
-                                .height(if (isLandscape) 40.dp else 52.dp)
-                                .shadow(8.dp, CircleShape)
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.height(if (isLandscape) 40.dp else 52.dp)
                         ) {
-                            Icon(Icons.Default.Stop, contentDescription = "Stop Listening", tint = Color.White)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Stop Listening", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Mic, contentDescription = "Recording", tint = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "📻 Release to Send",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (isLandscape) 12.sp else 14.sp
+                                )
+                            }
                         }
-
-                        OutlinedButton(
-                            onClick = { voiceManager.stopListening() },
-                            shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier.height(if (isLandscape) 40.dp else 52.dp),
-                            border = BorderStroke(1.dp, Color(0x66FFFFFF))
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Cancel", color = Color.White, fontSize = if (isLandscape) 12.sp else 14.sp)
+                            Button(
+                                onClick = { voiceManager.finishListeningSession() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                                shape = RoundedCornerShape(28.dp),
+                                modifier = Modifier
+                                    .height(if (isLandscape) 40.dp else 52.dp)
+                                    .shadow(8.dp, CircleShape)
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = "Stop Listening", tint = Color.White)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Stop Listening", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = { voiceManager.stopListening() },
+                                shape = RoundedCornerShape(28.dp),
+                                modifier = Modifier.height(if (isLandscape) 40.dp else 52.dp),
+                                border = BorderStroke(1.dp, Color(0x66FFFFFF))
+                            ) {
+                                Text("Cancel", color = Color.White, fontSize = if (isLandscape) 12.sp else 14.sp)
+                            }
                         }
                     }
                 } else {
-                    Button(
-                        onClick = { voiceManager.startListening(inactivityTimeoutMillis = 8000L) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6200EE)),
+                    Surface(
+                        color = Color(0xFF6200EE),
                         shape = RoundedCornerShape(28.dp),
+                        shadowElevation = 8.dp,
                         modifier = Modifier
                             .height(if (isLandscape) 40.dp else 52.dp)
-                            .shadow(8.dp, CircleShape)
+                            .pointerInput(isProcessing, isSpeaking, isListening) {
+                                detectTapGestures(
+                                    onPress = {
+                                        var isLongPress = false
+                                        val longPressJob = coroutineScope.launch {
+                                            delay(300)
+                                            if (!isProcessing && !isSpeaking && !voiceManager.isListening.value) {
+                                                isLongPress = true
+                                                isWalkieTalkieActive = true
+                                                voiceManager.startListening(inactivityTimeoutMillis = 0)
+                                            }
+                                        }
+
+                                        val released = tryAwaitRelease()
+                                        longPressJob.cancel()
+
+                                        if (isLongPress || isWalkieTalkieActive) {
+                                            isWalkieTalkieActive = false
+                                            if (released) {
+                                                if (voiceManager.isListening.value) {
+                                                    voiceManager.finishListeningSession()
+                                                }
+                                            } else {
+                                                voiceManager.stopListening()
+                                            }
+                                        } else if (released) {
+                                            voiceManager.startListening(inactivityTimeoutMillis = 8000L)
+                                        }
+                                    }
+                                )
+                            }
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color.White)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            "Tap to Speak",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isLandscape) 12.sp else 14.sp
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = "Voice", tint = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Hold to Talk (Walkie-Talkie) • Tap to Speak",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (isLandscape) 12.sp else 14.sp
+                            )
+                        }
                     }
                 }
             }

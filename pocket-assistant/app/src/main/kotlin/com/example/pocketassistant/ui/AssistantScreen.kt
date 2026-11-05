@@ -85,6 +85,20 @@ fun AssistantScreen(
         }
     }
 
+    // In Studio Feed: after voice recognition ended, put text into the message field and wait for user to send.
+    // Do NOT auto-submit.
+    DisposableEffect(voiceManager) {
+        voiceManager.onSpeechFinishedListener = { prompt ->
+            if (prompt.isNotBlank()) {
+                val cleaned = prompt.trim()
+                textInput = if (textInput.isBlank()) cleaned else "${textInput.trim()} $cleaned"
+            }
+        }
+        onDispose {
+            voiceManager.onSpeechFinishedListener = null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -282,7 +296,17 @@ fun AssistantScreen(
                         TextField(
                             value = textInput,
                             onValueChange = { textInput = it },
-                            placeholder = { Text(if (isListening) "Listening..." else if (isProcessing) "Task running... (type new or stop)" else "Type message...") },
+                            placeholder = {
+                                Text(
+                                    if (isListening) {
+                                        if (spokenText.isNotBlank()) "Listening: \"$spokenText\"..." else "Listening... (speak to type)"
+                                    } else if (isProcessing) {
+                                        "Task running... (type new or stop)"
+                                    } else {
+                                        "Type message..."
+                                    }
+                                )
+                            },
                             modifier = Modifier.weight(1f),
                             maxLines = 3,
                             colors = TextFieldDefaults.colors(
@@ -366,7 +390,7 @@ fun AssistantScreen(
                             IconButton(
                                 onClick = {
                                     if (textInput.isNotBlank()) {
-                                        viewModel.submitPrompt(textInput, voiceManager)
+                                        viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
                                         textInput = ""
                                     }
                                 },
