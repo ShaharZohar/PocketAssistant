@@ -5,9 +5,13 @@ Connects Claude Code directly to local neural models (qwen2.5:7b, gemma4:31b) wi
 """
 
 import sys
+import os
 import json
 import urllib.request
 import urllib.error
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import web_search_engine
 
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 
@@ -55,6 +59,30 @@ TOOLS = [
             "type": "object",
             "properties": {}
         }
+    },
+    {
+        "name": "ollama_web_search",
+        "description": "Perform Google & Web search to ground Ollama models with live facts, documentation, or news.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query terms"},
+                "max_results": {"type": "number", "description": "Max results (default 5)", "default": 5}
+            },
+            "required": ["query"]
+        }
+    },
+    {
+        "name": "ollama_web_fetch",
+        "description": "Fetch text content from a web page URL for Ollama models.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "URL to fetch"},
+                "max_chars": {"type": "number", "description": "Max characters (default 3000)", "default": 3000}
+            },
+            "required": ["url"]
+        }
     }
 ]
 
@@ -93,6 +121,19 @@ def handle_tool_call(name, arguments):
             res = call_ollama("/api/tags")
             models = [m.get("name") for m in res.get("models", [])]
             return [{"type": "text", "text": f"Installed models: {', '.join(models)}"}]
+
+        elif name == "ollama_web_search":
+            query = arguments.get("query", "")
+            max_results = int(arguments.get("max_results", 5))
+            results = web_search_engine.search(query, max_results=max_results)
+            formatted = web_search_engine.format_search_results_markdown(query, results)
+            return [{"type": "text", "text": formatted}]
+
+        elif name == "ollama_web_fetch":
+            url = arguments.get("url", "")
+            max_chars = int(arguments.get("max_chars", 3000))
+            text = web_search_engine.fetch_page_text(url, max_chars=max_chars)
+            return [{"type": "text", "text": text}]
 
         else:
             return [{"type": "text", "text": f"Unknown tool: {name}"}]

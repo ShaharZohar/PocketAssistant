@@ -203,6 +203,65 @@ fun AppSettingsDialog(
                     }
                 }
 
+                // Section 2b: Web Search & Google Grounding
+                Spacer(modifier = Modifier.height(18.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "🌐 Web & Google Search",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Surface(
+                        color = androidx.compose.ui.graphics.Color(0x3300FF7F),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            "● Connected",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = androidx.compose.ui.graphics.Color(0xFF00FF7F),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Allows local Ollama models to search Google & the web autonomously for live facts, current news, documentation, and citations:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "Engine: Google & DuckDuckGo (Auto)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Real-time autonomous tool calling with live web search & web page content extraction.",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+
                 // Section 3: Speech Recognition (STT) Engine
                 Spacer(modifier = Modifier.height(18.dp))
                 HorizontalDivider()

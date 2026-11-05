@@ -685,6 +685,27 @@ fun MessageBubble(msg: DisplayMessage) {
                                 )
                             }
                         }
+
+                        val isWebGrounded = msg.content.contains("Searching Google") ||
+                            msg.content.contains("Searching Web") ||
+                            msg.content.contains("http://") ||
+                            msg.content.contains("https://")
+
+                        if (isWebGrounded) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0x3300FF7F),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = "🌐 Web Grounded",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF00FF7F),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
 
                     Text(

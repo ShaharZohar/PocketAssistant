@@ -17,6 +17,7 @@ if "http_proxy" in os.environ:
 if "https_proxy" in os.environ:
     del os.environ["https_proxy"]
 
+import re
 import json
 import time
 import shutil
@@ -26,6 +27,9 @@ import subprocess
 import urllib.request
 import http.server
 from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import web_search_engine
 
 PORT = 8765
 HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
@@ -166,6 +170,12 @@ def get_system_process_info():
                 "name": "Ollama Local Model Protocol",
                 "status": "active" if is_running and "LLM" in active_step else "ready",
                 "scope": "Local Neural Models Subagent"
+            },
+            {
+                "id": "web_search",
+                "name": "Web & Google Search Grounding",
+                "status": "active" if is_running and "Search" in active_tool else "ready",
+                "scope": "Live DuckDuckGo & Google Search Engine"
             }
         ],
         "nodes": [
@@ -174,10 +184,12 @@ def get_system_process_info():
             {"id": "claude", "label": "Claude Code Agent", "type": "agent", "status": "active" if is_running else "standby"},
             {"id": "litellm", "label": "LiteLLM Bridge (:4000)", "type": "router", "status": "active" if is_running else "ready"},
             {"id": "ollama", "label": "Ollama (qwen2.5:7b)", "type": "llm", "status": "processing" if is_running else "idle"},
+            {"id": "search", "label": "Search (Google/DDG)", "type": "tool", "status": "ready"},
             {"id": "workspace", "label": "hybrid-workspace", "type": "storage", "status": "sandboxed"}
         ],
         "links": [
             {"source": "client", "target": "relay", "active": True},
+            {"source": "relay", "target": "search", "active": True},
             {"source": "relay", "target": "claude", "active": is_running},
             {"source": "claude", "target": "litellm", "active": is_running},
             {"source": "litellm", "target": "ollama", "active": is_running},
@@ -309,6 +321,248 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(not_found)
 
+    def handle_ollama_chat_streaming(self, body):
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except Exception:
+            payload = {}
+
+        model = payload.get("model", "qwen2.5:7b")
+        messages = payload.get("messages", [])
+
+        # Build tools definition for web search & fetch
+        SEARCH_TOOLS = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "web_search",
+                    "description": "Search Google and the web for live facts, current news, documentation, or recent real-world information.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "The search query terms (e.g. 'latest Android release' or 'current weather in Tel Aviv')"
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "fetch_web_page",
+                    "description": "Fetch and read the text content of a specific web page by its URL.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {
+                                "type": "string",
+                                "description": "The full HTTP/HTTPS URL of the page to read"
+                            }
+                        },
+                        "required": ["url"]
+                    }
+                }
+            }
+        ]
+
+        # Check user intent: did user explicitly ask to search Google or the web?
+        last_user_prompt = ""
+        for m in reversed(messages):
+            if m.get("role") == "user":
+                last_user_prompt = m.get("content", "").strip()
+                break
+
+        lower_prompt = last_user_prompt.lower()
+        explicit_search = (
+            lower_prompt.startswith("search") or
+            lower_prompt.startswith("google") or
+            "search google" in lower_prompt or
+            "search the web" in lower_prompt or
+            "look up on google" in lower_prompt or
+            "google it" in lower_prompt
+        )
+
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Connection', 'close')
+        self._send_cors_headers()
+        self.end_headers()
+
+        # If user explicitly asked to search:
+        if explicit_search:
+            clean_q = re.sub(r'^(search\s+(google\s+for|the\s+web\s+for|for)?|google(\s+search)?(\s+for)?|look\s+up\s+on\s+google(\s+for)?)\s*', '', last_user_prompt, flags=re.IGNORECASE).strip()
+            if not clean_q:
+                clean_q = last_user_prompt
+
+            notice = f"🔍 *Searching Google & Web for \"{clean_q}\"...*\n\n"
+            notice_chunk = json.dumps({
+                "model": model,
+                "message": {"role": "assistant", "content": notice},
+                "done": False
+            }) + "\n"
+            try:
+                self.wfile.write(notice_chunk.encode("utf-8"))
+                self.wfile.flush()
+            except Exception:
+                return
+
+            search_res = web_search_engine.search(clean_q, max_results=4)
+            search_md = web_search_engine.format_search_results_markdown(clean_q, search_res)
+
+            augmented_msgs = [
+                {
+                    "role": "system",
+                    "content": f"You are a helpful AI assistant. Use the following live web search results to answer the user's question accurately with citations where appropriate:\n\n{search_md}"
+                }
+            ] + messages
+
+            req_data = {
+                "model": model,
+                "messages": augmented_msgs,
+                "stream": True
+            }
+            req = urllib.request.Request(
+                "http://127.0.0.1:11434/api/chat",
+                data=json.dumps(req_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(req, timeout=120) as resp:
+                    while True:
+                        chunk = resp.read(1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except Exception:
+                pass
+            return
+
+        # Otherwise: call Ollama with SEARCH_TOOLS enabled
+        req_data = {
+            "model": model,
+            "messages": messages,
+            "tools": SEARCH_TOOLS,
+            "stream": True
+        }
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/chat",
+            data=json.dumps(req_data).encode("utf-8"),
+            headers={"Content-Type": "application/json"}
+        )
+
+        tool_call_msg = None
+
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=120) as resp:
+                while True:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    try:
+                        chunk_obj = json.loads(line.decode("utf-8"))
+                    except Exception:
+                        continue
+
+                    msg = chunk_obj.get("message", {})
+                    # If tool call emitted:
+                    if msg.get("tool_calls"):
+                        tool_call_msg = msg
+                        break
+
+                    # If direct content:
+                    content = msg.get("content", "")
+                    if content:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+
+                    if chunk_obj.get("done") and not tool_call_msg:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                        return
+        except Exception:
+            return
+
+        # If model called a tool:
+        if tool_call_msg:
+            tcs = tool_call_msg.get("tool_calls", [])
+            tool_results = []
+            
+            for tc in tcs:
+                func = tc.get("function", {})
+                name = func.get("name", "")
+                args = func.get("arguments", {})
+                
+                if name == "web_search":
+                    query = args.get("query", "")
+                    notice = f"🔍 *Searching Google & Web for \"{query}\"...*\n\n"
+                    notice_chunk = json.dumps({
+                        "model": model,
+                        "message": {"role": "assistant", "content": notice},
+                        "done": False
+                    }) + "\n"
+                    try:
+                        self.wfile.write(notice_chunk.encode("utf-8"))
+                        self.wfile.flush()
+                    except Exception:
+                        return
+                    
+                    search_res = web_search_engine.search(query, max_results=4)
+                    search_md = web_search_engine.format_search_results_markdown(query, search_res)
+                    tool_results.append(search_md)
+
+                elif name == "fetch_web_page":
+                    url = args.get("url", "")
+                    notice = f"🌐 *Reading web page: {url}...*\n\n"
+                    notice_chunk = json.dumps({
+                        "model": model,
+                        "message": {"role": "assistant", "content": notice},
+                        "done": False
+                    }) + "\n"
+                    try:
+                        self.wfile.write(notice_chunk.encode("utf-8"))
+                        self.wfile.flush()
+                    except Exception:
+                        return
+
+                    page_text = web_search_engine.fetch_page_text(url, max_chars=3000)
+                    tool_results.append(page_text)
+
+            # Pass tool results back to Ollama and stream final response
+            combined_content = "\n\n".join(tool_results)
+            round2_msgs = list(messages) + [
+                tool_call_msg,
+                {
+                    "role": "tool",
+                    "content": combined_content
+                }
+            ]
+            req2_data = {
+                "model": model,
+                "messages": round2_msgs,
+                "stream": True
+            }
+            req2 = urllib.request.Request(
+                "http://127.0.0.1:11434/api/chat",
+                data=json.dumps(req2_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            try:
+                with opener.open(req2, timeout=120) as resp2:
+                    while True:
+                        line = resp2.readline()
+                        if not line:
+                            break
+                        self.wfile.write(line)
+                        self.wfile.flush()
+            except Exception:
+                pass
+
     def do_POST(self):
         # 1. Anthropic API Proxy for Claude Code (Intercepts /v1/messages, strips thinking, forwards to LiteLLM)
         if self.path.startswith('/v1/'):
@@ -357,8 +611,14 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(err_bytes)
 
-        # 2. Direct Ollama Chat / Generate Streaming Proxy
-        elif self.path.startswith('/api/chat') or self.path.startswith('/api/generate'):
+        # 2. Ollama Chat Streaming with Google & Web Search Grounding
+        elif self.path.startswith('/api/chat'):
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length)
+            self.handle_ollama_chat_streaming(body)
+
+        # 2b. Direct Ollama Generate Streaming Proxy
+        elif self.path.startswith('/api/generate'):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length)
 
@@ -555,6 +815,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         detected_tool = "Sequential Reasoning"
                     elif "memory" in lower_line or "create_entities" in lower_line or "read_graph" in lower_line:
                         detected_tool = "Memory Knowledge Graph"
+                    elif "search" in lower_line or "searching" in lower_line or "web_search" in lower_line or "google" in lower_line:
+                        detected_tool = "Web Search Engine"
                     elif "fetch" in lower_line or "fetching" in lower_line:
                         detected_tool = "Web Fetcher"
 
