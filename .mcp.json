@@ -1,11 +1,8 @@
 {
   "mcpServers": {
     "ollama": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-ollama"],
-      "env": {
-        "OLLAMA_BASE_URL": "http://127.0.0.1:11434"
-      }
+      "command": "python3",
+      "args": ["scripts/mcp_ollama.py"]
     },
     "sequential-thinking": {
       "command": "npx",
@@ -16,8 +13,8 @@
       "args": ["-y", "@modelcontextprotocol/server-memory"]
     },
     "fetch": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-fetch"]
+      "command": "python3",
+      "args": ["scripts/mcp_fetch.py"]
     }
   }
 }
