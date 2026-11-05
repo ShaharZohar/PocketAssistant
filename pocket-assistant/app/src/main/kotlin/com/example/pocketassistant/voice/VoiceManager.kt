@@ -40,6 +40,10 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         const val STT_AUTO = "auto"
         const val STT_IVRIT_ONNX = "ivrit_onnx"
         const val VOICE_AUTO = "auto"
+
+        const val STT_LANG_HEBREW = "he"
+        const val STT_LANG_ENGLISH = "en"
+        const val STT_LANG_AUTO = "auto"
     }
 
     private val prefs = context.getSharedPreferences("voice_prefs", Context.MODE_PRIVATE)
@@ -68,7 +72,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         get() = _isContinuousMode.value
         set(value) { _isContinuousMode.value = value }
 
-    // STT Engine choice: "auto" (Native Bilingual) vs "ivrit_onnx" (Sherpa-ONNX on-device)
+    // STT Language: Hebrew ("he", default), English ("en"), or Auto ("auto")
+    private val _sttLanguage = MutableStateFlow(prefs.getString("stt_lang", STT_LANG_HEBREW) ?: STT_LANG_HEBREW)
+    val sttLanguage: StateFlow<String> = _sttLanguage.asStateFlow()
+
+    // STT Engine choice: "auto" (Native) vs "ivrit_onnx" (Sherpa-ONNX on-device)
     private val _sttEngine = MutableStateFlow(prefs.getString("stt_engine", STT_AUTO) ?: STT_AUTO)
     val sttEngine: StateFlow<String> = _sttEngine.asStateFlow()
 
@@ -109,6 +117,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         sherpaRecognizer.onSpeechFinishedListener = { text ->
             if (_sttEngine.value == STT_IVRIT_ONNX) {
                 _isListening.value = false
+                sherpaRecognizer.stopListening()
                 _spokenText.value = text
                 triggerHapticFeedback()
                 onSpeechFinishedListener?.invoke(text)
@@ -173,6 +182,11 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     fun setSttEngine(engine: String) {
         _sttEngine.value = engine
         prefs.edit().putString("stt_engine", engine).apply()
+    }
+
+    fun setSttLanguage(lang: String) {
+        _sttLanguage.value = lang
+        prefs.edit().putString("stt_lang", lang).apply()
     }
 
     /**
@@ -310,35 +324,42 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     /**
      * Ensures the TTS engine is configured for the language of the upcoming text.
      * When speaking Hebrew text, it dynamically switches to a Hebrew neural voice.
+     * When speaking English text, it restores the preferred English voice.
      */
     private fun adjustVoiceForText(text: String) {
         val isHebrew = HebrewDiacritizerService.containsHebrew(text)
         val allVoices = tts?.voices ?: emptySet()
+        val currentLang = tts?.voice?.locale?.language?.lowercase() ?: ""
+        val currentIsHebrew = currentLang == "he" || currentLang == "iw"
 
-        if (_selectedVoiceName.value == VOICE_AUTO || _selectedVoiceName.value.isBlank()) {
-            if (isHebrew) {
-                val hebrewVoice = allVoices.find {
-                    (it.locale.language == "he" || it.locale.language == "iw") &&
-                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-                }
-                if (hebrewVoice != null) {
-                    tts?.voice = hebrewVoice
-                    tts?.language = hebrewVoice.locale
-                } else {
-                    tts?.language = Locale("he", "IL")
-                }
+        if (isHebrew && !currentIsHebrew) {
+            val hebrewVoice = allVoices.find {
+                (it.locale.language.lowercase() == "he" || it.locale.language.lowercase() == "iw") &&
+                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }
+            if (hebrewVoice != null) {
+                tts?.voice = hebrewVoice
+                tts?.language = hebrewVoice.locale
             } else {
-                val englishVoice = allVoices.find {
-                    it.locale.language == "en" &&
-                    (it.name.contains("sfg") || it.name.contains("tpd") || it.name.contains("network")) &&
-                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-                } ?: allVoices.find { it.locale.language == "en" }
-                if (englishVoice != null) {
-                    tts?.voice = englishVoice
-                    tts?.language = englishVoice.locale
-                } else {
-                    tts?.language = Locale.US
-                }
+                tts?.language = Locale("he", "IL")
+            }
+        } else if (!isHebrew && currentIsHebrew) {
+            val targetName = _selectedVoiceName.value
+            val userVoice = if (targetName != VOICE_AUTO && targetName.isNotBlank()) {
+                allVoices.find { it.name == targetName }
+            } else null
+
+            val englishVoice = userVoice ?: allVoices.find {
+                it.locale.language.lowercase() == "en" &&
+                (it.name.contains("sfg") || it.name.contains("tpd") || it.name.contains("network")) &&
+                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            } ?: allVoices.find { it.locale.language.lowercase() == "en" }
+
+            if (englishVoice != null) {
+                tts?.voice = englishVoice
+                tts?.language = englishVoice.locale
+            } else {
+                tts?.language = Locale.US
             }
         }
     }
@@ -575,22 +596,44 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             Log.w(TAG, "Sherpa-ONNX start failed, falling back to Native SpeechRecognizer")
         }
 
-        // 2. Native SpeechRecognizer with Bilingual (Hebrew + English) Auto-detection
+        // 2. Native SpeechRecognizer configured for high-accuracy Hebrew & English
         try {
             speechRecognizer?.cancel()
+            val targetLangTag = when (_sttLanguage.value) {
+                STT_LANG_ENGLISH -> "en-US"
+                else -> "he-IL" // Default to Hebrew primary for accurate transcription
+            }
+
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                // Native bilingual recognition (auto-detects Hebrew and English simultaneously):
-                putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("he-IL", "iw-IL", "en-US"))
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+
+                // Explicit primary language & preference (critical on English-locale devices)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLangTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, targetLangTag)
+
+                when (_sttLanguage.value) {
+                    STT_LANG_AUTO -> {
+                        putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("he-IL", "iw-IL", "en-US"))
+                        putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
+                        putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", true)
+                        putExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES", arrayOf("he-IL", "en-US"))
+                    }
+                    STT_LANG_HEBREW -> {
+                        putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("he-IL", "iw-IL"))
+                    }
+                    STT_LANG_ENGLISH -> {
+                        putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "en-GB"))
+                    }
+                }
+
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
             }
             speechRecognizer?.startListening(intent)
-            Log.i(TAG, "Native SpeechRecognizer started with bilingual config")
+            Log.i(TAG, "Native SpeechRecognizer started with lang: $targetLangTag (mode=${_sttLanguage.value})")
         } catch (e: Exception) {
             Log.e(TAG, "Error starting native speech recognizer", e)
             _isListening.value = false

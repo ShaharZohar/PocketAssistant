@@ -40,6 +40,7 @@ fun AppSettingsDialog(
     var tempIp by remember { mutableStateOf(currentIp) }
     val currentSttEngine by voiceManager.sttEngine.collectAsState()
     var tempSttEngine by remember(currentSttEngine) { mutableStateOf(currentSttEngine) }
+    val sttLanguage by voiceManager.sttLanguage.collectAsState()
 
     val availableVoices by voiceManager.availableVoices.collectAsState()
     val selectedVoice by voiceManager.selectedVoiceName.collectAsState()
@@ -215,11 +216,62 @@ fun AppSettingsDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Select speech input recognition mode:",
+                    "Select speech input language & recognition engine:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Primary Language Selection
+                Text(
+                    "Speech Input Language",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val langs = listOf(
+                        Triple(VoiceManager.STT_LANG_HEBREW, "🇮🇱 עברית", "Hebrew"),
+                        Triple(VoiceManager.STT_LANG_AUTO, "🌐 Auto", "Bilingual"),
+                        Triple(VoiceManager.STT_LANG_ENGLISH, "🇺🇸 English", "English")
+                    )
+                    langs.forEach { (code, title, _) ->
+                        val isSelected = sttLanguage == code
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { voiceManager.setSttLanguage(code) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    title,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    "Recognition Engine",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Option 1: Native Bilingual Auto-Detect
                 val isAutoSelected = tempSttEngine == VoiceManager.STT_AUTO

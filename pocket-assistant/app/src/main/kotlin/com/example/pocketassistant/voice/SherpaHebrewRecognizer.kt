@@ -253,7 +253,8 @@ class SherpaHebrewRecognizer(private val context: Context) {
                         _normalizedRms.value = normalized
 
                         val currentStream = stream ?: break
-                        currentStream.acceptWaveform(floatBuffer, SAMPLE_RATE)
+                        val samples = if (read == floatBuffer.size) floatBuffer else floatBuffer.copyOf(read)
+                        currentStream.acceptWaveform(samples, SAMPLE_RATE)
 
                         while (currentRecognizer.isReady(currentStream)) {
                             currentRecognizer.decode(currentStream)

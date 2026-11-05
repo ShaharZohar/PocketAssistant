@@ -62,6 +62,8 @@ fun AssistantScreen(
     val spokenText by voiceManager.spokenText.collectAsState()
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
     val continuousMode by voiceManager.isContinuousMode.collectAsState()
+    val sttLanguage by voiceManager.sttLanguage.collectAsState()
+    val sttEngine by voiceManager.sttEngine.collectAsState()
 
     var textInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -289,7 +291,43 @@ fun AssistantScreen(
                             shape = RoundedCornerShape(24.dp)
                         )
 
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        // STT Language quick toggle pill
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = when {
+                                sttEngine == VoiceManager.STT_IVRIT_ONNX -> Color(0xFF2E7D32)
+                                sttLanguage == VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
+                                sttLanguage == VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
+                                else -> Color(0xFF6A1B9A)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val nextLang = when (sttLanguage) {
+                                        VoiceManager.STT_LANG_HEBREW -> VoiceManager.STT_LANG_ENGLISH
+                                        VoiceManager.STT_LANG_ENGLISH -> VoiceManager.STT_LANG_AUTO
+                                        else -> VoiceManager.STT_LANG_HEBREW
+                                    }
+                                    voiceManager.setSttLanguage(nextLang)
+                                }
+                        ) {
+                            Text(
+                                text = when {
+                                    sttEngine == VoiceManager.STT_IVRIT_ONNX -> "🇮🇱 ivrit"
+                                    sttLanguage == VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
+                                    sttLanguage == VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
+                                    else -> "🌐 Auto"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 7.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
 
                         // Mic Button
                         IconButton(
