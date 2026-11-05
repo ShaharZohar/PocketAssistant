@@ -48,6 +48,40 @@ ACTIVE_TASK = {
 }
 TASK_LOCK = threading.Lock()
 
+# Cache the most recent web search result for follow-up source questions
+LAST_SEARCH_CONTEXT = {
+    "query": "",
+    "search_md": "",
+    "timestamp": 0.0
+}
+
+SOURCE_QUERY_PATTERNS = [
+    # English
+    r'where\s+did\s+(you|this)\s+(find|get|come)',
+    r'where\s+is\s+(this|it)\s+from',
+    r'which\s+(site|website|page|source)',
+    r'what\s+(is\s+the\s+)?(source|website|site|url|link)',
+    r'how\s+do\s+you\s+know',
+    r'(show|give|send)\s+(me\s+)?(the\s+)?(link|source|url|site)',
+    r'^(source|link|url)\??$',
+    # Hebrew
+    r'איפה\s+(מצאת|ראית)',
+    r'מאיפה\s+(זה|המידע|הבאת|ידוע|הגעת)',
+    r'מאיזה\s+(אתר|מקור)',
+    r'איזה\s+(אתר|מקור)',
+    r'מה\s+ה(מקור|אתר|קישור)',
+    r'איך\s+אתה\s+יודע',
+    r'(תן|שלח)\s+(לי\s+)?(את\s+)?(ה)?(קישור|מקור|אתר)',
+    r'^(מקור|קישור)\??$'
+]
+
+def is_asking_for_source(text: str) -> bool:
+    lower = text.strip().lower()
+    for pattern in SOURCE_QUERY_PATTERNS:
+        if re.search(pattern, lower):
+            return True
+    return False
+
 def is_litellm_online():
     """Checks if LiteLLM proxy is running on port 4000."""
     try:
@@ -460,39 +494,83 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             cleaned = cleaned.strip(' ?.,!:\'\"')
             return cleaned or text.strip()
 
+        # Check if user is asking for sources / where info was found
+        asking_for_source = is_asking_for_source(last_user_prompt)
+
+        # If user is asking where previous information was found and we have cached search results:
+        if asking_for_source and LAST_SEARCH_CONTEXT.get("search_md"):
+            is_heb = web_search_engine.is_hebrew_text(last_user_prompt)
+            if is_heb:
+                system_instruction = (
+                    f"תאריך נוכחי: {current_date_str}. שנת 2026.\n"
+                    f"המשתמש שואל מאיפה המידע הקודם הגיע או מאיזה אתר/קישור. "
+                    f"ענה בקצרה בעברית בלבד וציין בצורה ישירה את שם האתר, המקור והקישור המדויק מתוצאות החיפוש שלהלן:\n\n"
+                    f"{LAST_SEARCH_CONTEXT['search_md']}"
+                )
+            else:
+                system_instruction = (
+                    f"Current Date: {current_date_str}. The year is 2026.\n"
+                    f"The user is asking where the previous information came from or for the source/website/link. "
+                    f"State the exact website name, publisher, and URL directly from the search results below:\n\n"
+                    f"{LAST_SEARCH_CONTEXT['search_md']}"
+                )
+
+            augmented_msgs = [
+                {"role": "system", "content": system_instruction}
+            ] + [m for m in messages if m.get("role") != "system"]
+
+            req_data = {
+                "model": model,
+                "messages": augmented_msgs,
+                "stream": True
+            }
+            req = urllib.request.Request(
+                "http://127.0.0.1:11434/api/chat",
+                data=json.dumps(req_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(req, timeout=120) as resp:
+                    forward_cleaned_stream(resp)
+            except Exception:
+                pass
+            return
+
         # If user explicitly asked to search OR asked about current/latest/recent info:
         if should_auto_search:
             clean_q = clean_search_query(last_user_prompt)
-
             is_heb = web_search_engine.is_hebrew_text(last_user_prompt)
-            notice = f"🔍 *מחפש בגוגל וברשת עבור \"{clean_q}\"...*\n\n" if is_heb else f"🔍 *Searching Google & Web for \"{clean_q}\"...*\n\n"
-            notice_chunk = json.dumps({
-                "model": model,
-                "message": {"role": "assistant", "content": notice},
-                "done": False
-            }) + "\n"
-            try:
-                self.wfile.write(notice_chunk.encode("utf-8"))
-                self.wfile.flush()
-            except Exception:
-                return
 
             search_res = web_search_engine.search(clean_q, max_results=4)
             search_md = web_search_engine.format_search_results_markdown(clean_q, search_res)
 
+            # Cache search results for possible source follow-up questions
+            LAST_SEARCH_CONTEXT["query"] = clean_q
+            LAST_SEARCH_CONTEXT["search_md"] = search_md
+            LAST_SEARCH_CONTEXT["timestamp"] = time.time()
+
             if is_heb:
                 system_instruction = (
-                    f"תאריך נוכחי: {current_date_str}.\n"
-                    f"אתה עוזר בינה מלאכותית עם גישה לתוצאות חיפוש עדכניות בזמן אמת מהרשת.\n"
-                    f"שנת 2026 היא השנה הנוכחית. השתמש בתוצאות החיפוש הבאות (הכוללות תאריכי פרסום) "
-                    f"כדי לענות בעברית בלבד בצורה מדויקת, עדכנית ומפורטת, וציין תאריכים ומקורות רלוונטיים:\n\n{search_md}"
+                    f"תאריך נוכחי: {current_date_str}. שנת 2026.\n"
+                    f"להלן תוצאות חיפוש עדכניות מהרשת שיעזרו לך לענות למשתמש.\n"
+                    f"כללים מחייבים לתשובה:\n"
+                    f"1. התשובה חייבת להיות קצרה, ישירה ומדויקת ביותר (1-2 משפטים בלבד או נקודות קצרות).\n"
+                    f"2. לעולם אל תסביר או תציין מאיפה המידע הגיע! אל תזכיר שמות של אתרים, אל תשים קישורים (URLs), ואל תגיד 'לפי תוצאות החיפוש' או 'על פי'.\n"
+                    f"3. ספק אך ורק את התשובה העובדתית עצמה בעברית. תן מקור או שם אתר אך ורק אם המשתמש שואל על כך במפורש.\n"
+                    f"4. ללא פתיחים, ללא מילות נימוס מיותרות וללא שאלות סיום בסגנון 'האם יש עוד משהו שתרצה לדעת'.\n\n"
+                    f"{search_md}"
                 )
             else:
                 system_instruction = (
-                    f"Current Date: {current_date_str}.\n"
-                    f"You are a helpful AI assistant with access to real-time live web search results.\n"
-                    f"The current year is 2026. Prioritize the newest, most recently published information from the search results below "
-                    f"over any offline pre-training data. Always state the date/time, version numbers, and cite sources when answering:\n\n{search_md}"
+                    f"Current Date: {current_date_str}. The current year is 2026.\n"
+                    f"You have access to live web search results below to answer the user's question.\n"
+                    f"STRICT RULES:\n"
+                    f"1. Your response MUST be SMALL, DIRECT, and ACCURATE (1-2 sentences maximum, or very short bullet points).\n"
+                    f"2. DO NOT mention or explain where the information was found (do NOT name websites, do NOT cite URLs, and do NOT say 'Based on search results' or 'According to...').\n"
+                    f"3. Provide ONLY the direct factual answer itself. Only give sources or website names if the user explicitly asks for them.\n"
+                    f"4. DO NOT add conversational fluff, pleasantries, or closing questions (e.g. 'Is there anything else...').\n\n"
+                    f"{search_md}"
                 )
 
             augmented_msgs = [
@@ -583,43 +661,40 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 
                 if name == "web_search":
                     query = args.get("query", "")
-                    notice = f"🔍 *Searching Google & Web for \"{query}\"...*\n\n"
-                    notice_chunk = json.dumps({
-                        "model": model,
-                        "message": {"role": "assistant", "content": notice},
-                        "done": False
-                    }) + "\n"
-                    try:
-                        self.wfile.write(notice_chunk.encode("utf-8"))
-                        self.wfile.flush()
-                    except Exception:
-                        return
-                    
                     search_res = web_search_engine.search(query, max_results=4)
                     search_md = web_search_engine.format_search_results_markdown(query, search_res)
+                    LAST_SEARCH_CONTEXT["query"] = query
+                    LAST_SEARCH_CONTEXT["search_md"] = search_md
+                    LAST_SEARCH_CONTEXT["timestamp"] = time.time()
                     tool_results.append(search_md)
 
                 elif name == "fetch_web_page":
                     url = args.get("url", "")
-                    notice = f"🌐 *Reading web page: {url}...*\n\n"
-                    notice_chunk = json.dumps({
-                        "model": model,
-                        "message": {"role": "assistant", "content": notice},
-                        "done": False
-                    }) + "\n"
-                    try:
-                        self.wfile.write(notice_chunk.encode("utf-8"))
-                        self.wfile.flush()
-                    except Exception:
-                        return
-
                     page_text = web_search_engine.fetch_page_text(url, max_chars=3000)
                     tool_results.append(page_text)
 
-            # Pass tool results back to Ollama and stream final response with date grounding
+            # Pass tool results back to Ollama and stream final response with date grounding and concise format
             combined_content = "\n\n".join(tool_results)
+
+            if is_asking_for_source(last_user_prompt):
+                round2_instruction = (
+                    f"Current Date: {current_date_str}. The current year is 2026.\n"
+                    f"The user is asking where the information came from or for the source/website/link.\n"
+                    f"State the exact website name, publisher, and URL directly from the search results above."
+                )
+            else:
+                round2_instruction = (
+                    f"Current Date: {current_date_str}. The current year is 2026.\n"
+                    f"Use the search results above to answer accurately.\n"
+                    f"STRICT RULES:\n"
+                    f"1. Your response MUST be SMALL, DIRECT, and ACCURATE (1-2 sentences maximum, or very short bullet points).\n"
+                    f"2. DO NOT mention or explain where the information was found (do NOT name websites, do NOT cite URLs, and do NOT say 'Based on search results' or 'According to...').\n"
+                    f"3. Provide ONLY the direct factual answer itself. Only give sources or website names if the user explicitly asks for them.\n"
+                    f"4. DO NOT add conversational fluff, pleasantries, or closing questions (e.g. 'Is there anything else...')."
+                )
+
             round2_msgs = [
-                {"role": "system", "content": f"Current Date: {current_date_str}. The current year is 2026. Prioritize the newest information from the search results above (which include publication dates). State dates and cite sources where relevant."}
+                {"role": "system", "content": round2_instruction}
             ] + [m for m in messages if m.get("role") != "system"] + [
                 tool_call_msg,
                 {
