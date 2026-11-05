@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.voice.VoiceManager
@@ -73,10 +75,13 @@ fun AssistantScreen(
 
     val listState = rememberLazyListState()
 
-    // Auto-scroll to bottom as new tokens arrive
-    LaunchedEffect(messages.size, isProcessing) {
+    val lastMsgLength = messages.lastOrNull()?.content?.length ?: 0
+
+    // Auto-scroll to bottom as new tokens arrive, or when thinkingStatus changes
+    LaunchedEffect(messages.size, isProcessing, lastMsgLength, thinkingStatus) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            val targetIndex = if (isProcessing) messages.size else messages.size - 1
+            listState.animateScrollToItem(targetIndex.coerceAtLeast(0))
         }
     }
 
@@ -222,8 +227,8 @@ fun AssistantScreen(
                     if (isProcessing) {
                         item {
                             ThinkingLoaderCard(
-                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE,
-                                statusText = thinkingStatus.ifBlank { "Generating response..." },
+                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude" || messages.lastOrNull()?.isTerminal == true,
+                                statusText = thinkingStatus.ifBlank { "⚡ Claude is executing command..." },
                                 onCancel = { viewModel.cancelCurrentTask(voiceManager) },
                                 onShowGraph = {
                                     viewModel.fetchSystemProcesses()
@@ -444,7 +449,8 @@ fun AssistantScreen(
 @Composable
 fun MessageBubble(msg: DisplayMessage) {
     val isUser = msg.sender == "You"
-    val isClaude = msg.sender == "Claude" || msg.isTerminal
+    val isTerminal = msg.isTerminal
+    val isClaudeChat = msg.sender == "Claude" && !msg.isTerminal
 
     val alignment = if (isUser) Alignment.End else Alignment.Start
 
@@ -473,12 +479,16 @@ fun MessageBubble(msg: DisplayMessage) {
                     modifier = Modifier.padding(14.dp)
                 )
             }
-        } else if (isClaude) {
-            // Claude Terminal Hacker Card
+        } else if (isTerminal) {
+            // Terminal Window Style Card for Claude Code
+            val isExecuting = msg.isExecuting
             Surface(
                 color = Color(0xFF111215),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color(0xFF282A36)),
+                border = BorderStroke(
+                    width = if (isExecuting) 1.5.dp else 1.dp,
+                    color = if (isExecuting) Color(0xFF00FF7F) else Color(0xFF282A36)
+                ),
                 tonalElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -507,6 +517,56 @@ fun MessageBubble(msg: DisplayMessage) {
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
                         )
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        if (isExecuting) {
+                            val infiniteTransition = rememberInfiniteTransition(label = "terminalPulse")
+                            val pulseAlpha by infiniteTransition.animateFloat(
+                                initialValue = 0.3f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(600, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "pulseAlpha"
+                            )
+                            Surface(
+                                color = Color(0x3300FF7F),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = pulseAlpha))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF00FF7F).copy(alpha = pulseAlpha))
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "RUNNING",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF00FF7F),
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isExecuting) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = Color(0xFF00FF7F),
+                            trackColor = Color(0x2200FF7F)
+                        )
                     }
 
                     // Terminal Code Output
@@ -517,6 +577,76 @@ fun MessageBubble(msg: DisplayMessage) {
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 18.sp,
                         modifier = Modifier.padding(12.dp)
+                    )
+
+                    // If actively executing, live status footer bar inside terminal card
+                    if (isExecuting) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF141822))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF00FF7F)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = msg.activeStep?.ifBlank { "⚡ Claude is executing command..." } ?: "⚡ Claude is executing command...",
+                                color = Color(0xFF00FF7F),
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (isClaudeChat) {
+            // Claude Agent Response Bubble (Non-terminal chat bubble)
+            Surface(
+                color = Color(0xFF0E1A18),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, Color(0xFF00FF7F).copy(alpha = 0.6f)),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = "🤖 Claude Code",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00FF7F)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = Color(0x3300FF7F),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = "Agent",
+                                fontSize = 10.sp,
+                                color = Color(0xFF00FF7F),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = msg.content,
+                        color = Color(0xFFE8F5E9),
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp
                     )
                 }
             }
@@ -590,69 +720,86 @@ fun ThinkingLoaderCard(
         label = "alpha"
     )
 
+    val cardColor = if (isTerminal) Color(0xFF141822) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    val accentColor = if (isTerminal) Color(0xFF00FF7F) else MaterialTheme.colorScheme.primary
+
     Surface(
-        color = if (isTerminal) Color(0xFF1A1C23) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        color = cardColor,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (isTerminal) Color(0xFF00FF7F).copy(alpha = alpha) else MaterialTheme.colorScheme.primary.copy(alpha = alpha)),
+        border = BorderStroke(1.2.dp, accentColor.copy(alpha = alpha)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column {
             Row(
+                modifier = Modifier.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (onShowGraph != null) Modifier.clickable { onShowGraph() } else Modifier)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = if (isTerminal) Color(0xFF00FF7F) else MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = statusText,
-                    fontSize = 13.sp,
-                    color = if (isTerminal) Color(0xFF00FF7F) else MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (onShowGraph != null) Modifier.clickable { onShowGraph() } else Modifier)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accentColor
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = statusText,
+                        fontSize = 13.sp,
+                        color = accentColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onShowGraph != null) {
-                    Surface(
-                        color = Color(0x3300E5FF),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onShowGraph != null) {
+                        Surface(
+                            color = Color(0x3300E5FF),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color(0xFF00E5FF)),
+                            modifier = Modifier
+                                .clickable { onShowGraph() }
+                                .padding(end = 8.dp)
+                        ) {
+                            Text(
+                                "⚡ Flow",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF00E5FF),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onCancel,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+                        border = BorderStroke(1.dp, Color(0xFFD32F2F)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color(0xFF00E5FF)),
-                        modifier = Modifier
-                            .clickable { onShowGraph() }
-                            .padding(end = 8.dp)
+                        modifier = Modifier.height(32.dp)
                     ) {
-                        Text(
-                            "⚡ Flow",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00E5FF),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                        )
+                        Icon(Icons.Default.Stop, contentDescription = "Cancel", modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
 
-                OutlinedButton(
-                    onClick = onCancel,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
-                    border = BorderStroke(1.dp, Color(0xFFD32F2F)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = "Cancel", modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
+            if (isTerminal) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = accentColor,
+                    trackColor = accentColor.copy(alpha = 0.2f)
+                )
             }
         }
     }

@@ -192,9 +192,12 @@ fun ChatPeekOverlay(
 ) {
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size, isProcessing) {
+    val lastMsgLength = messages.lastOrNull()?.content?.length ?: 0
+
+    LaunchedEffect(messages.size, isProcessing, lastMsgLength, thinkingStatus) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            val targetIndex = if (isProcessing) messages.size else messages.size - 1
+            listState.animateScrollToItem(targetIndex.coerceAtLeast(0))
         }
     }
 
@@ -301,7 +304,7 @@ fun ChatPeekOverlay(
                     if (isProcessing) {
                         item {
                             ThinkingLoaderCard(
-                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE,
+                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude" || messages.lastOrNull()?.isTerminal == true,
                                 statusText = thinkingStatus.ifBlank { "Thinking..." },
                                 onCancel = onCancelTask,
                                 onShowGraph = onShowGraph

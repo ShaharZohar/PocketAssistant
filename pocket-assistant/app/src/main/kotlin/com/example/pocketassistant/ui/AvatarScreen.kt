@@ -519,16 +519,19 @@ fun AvatarScreen(
             Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
             // Holographic Speech Bubble Card (Always clean, no raw errors)
+            val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || activeAgent == "Claude"
+            val accentColor = if (isClaudeActive) Color(0xFF00FF7F) else Color(0xFF00E5FF)
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = if (isLandscape) 40.dp else 60.dp, max = if (isLandscape) 90.dp else 160.dp)
                     .padding(horizontal = if (isLandscape) 4.dp else 8.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0x22FFFFFF),
+                color = if (isProcessing) Color(0x33101820) else Color(0x22FFFFFF),
                 border = BorderStroke(
-                    width = 1.dp,
-                    color = Color(0x33FFFFFF)
+                    width = if (isProcessing) 1.5.dp else 1.dp,
+                    color = if (isProcessing) accentColor else Color(0x33FFFFFF)
                 )
             ) {
                 Column(
@@ -548,14 +551,37 @@ fun AvatarScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                     }
 
-                    Text(
-                        text = lastSpokenText,
-                        color = Color.White,
-                        fontSize = if (isLandscape) 12.sp else 14.sp,
-                        lineHeight = if (isLandscape) 17.sp else 20.sp,
-                        textAlign = TextAlign.Center,
-                        fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
-                    )
+                    if (isProcessing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = accentColor
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = thinkingStatus.ifBlank { if (isClaudeActive) "⚡ Claude is executing command..." else "Consulting AI..." },
+                                color = accentColor,
+                                fontSize = if (isLandscape) 12.sp else 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                fontFamily = if (isClaudeActive) FontFamily.Monospace else FontFamily.Default
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = lastSpokenText,
+                            color = Color.White,
+                            fontSize = if (isLandscape) 12.sp else 14.sp,
+                            lineHeight = if (isLandscape) 17.sp else 20.sp,
+                            textAlign = TextAlign.Center,
+                            fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
+                        )
+                    }
                 }
             }
 

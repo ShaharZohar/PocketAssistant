@@ -62,7 +62,9 @@ data class DisplayMessage(
     val sender: String,
     val content: String,
     val isTerminal: Boolean = false,
-    val modelName: String? = null
+    val modelName: String? = null,
+    val isExecuting: Boolean = false,
+    val activeStep: String? = null
 )
 
 class AssistantViewModel(
@@ -429,7 +431,13 @@ class AssistantViewModel(
     private suspend fun executeClaudeTask(prompt: String, voiceManager: VoiceManager? = null) {
         var terminalLogs = "⚡ Claude Code Starting...\n"
         val messageIndex = _messages.value.size
-        _messages.value = _messages.value + DisplayMessage("Claude", terminalLogs, isTerminal = true)
+        _messages.value = _messages.value + DisplayMessage(
+            sender = "Claude",
+            content = terminalLogs,
+            isTerminal = true,
+            isExecuting = true,
+            activeStep = "⚡ Initializing Claude Agent..."
+        )
         fetchSystemProcesses()
 
         try {
@@ -455,27 +463,67 @@ class AssistantViewModel(
                     }
                     "stdout" -> {
                         terminalLogs += event.text ?: ""
-                        _avatarVisualState.value = AvatarVisualState.SPEAKING
-                        _avatarLastSpoken.value = event.text ?: terminalLogs
+                        _avatarVisualState.value = AvatarVisualState.THINKING
                     }
                     "done" -> {
-                        terminalLogs += "\n✓ Completed with exit code ${event.exit_code}\n"
-                        _avatarLastSpoken.value = "Task completed successfully."
-                        voiceManager?.feedTokenToSpeech("Task completed with exit code ${event.exit_code}")
+                        terminalLogs += "\n──────────────────────────────────────────\n✓ Completed with exit code ${event.exit_code ?: 0}\n"
+                        val completionNotice = if ((event.exit_code ?: 0) == 0) {
+                            "✓ Task completed successfully. I have finished executing and I am waiting for more instructions."
+                        } else {
+                            "⚠️ Task finished with exit code ${event.exit_code}. Waiting for your next instruction."
+                        }
+                        _avatarVisualState.value = AvatarVisualState.SPEAKING
+                        _avatarLastSpoken.value = completionNotice
+                        voiceManager?.feedTokenToSpeech("Task completed. Waiting for your next instruction.")
                         fetchSystemProcesses()
                     }
                     "error" -> {
-                        terminalLogs += "\n✗ Error: ${event.message}\n"
+                        terminalLogs += "\n──────────────────────────────────────────\n✗ Error: ${event.message ?: "Task error"}\n"
                         addAlert("Claude", event.message ?: "Task error")
-                        _avatarLastSpoken.value = "Task stopped with an error. See alerts."
+                        val errorNotice = "❌ Task encountered an error: ${event.message ?: "Task error"}. Waiting for your next instruction."
+                        _avatarVisualState.value = AvatarVisualState.SPEAKING
+                        _avatarLastSpoken.value = errorNotice
+                        voiceManager?.feedTokenToSpeech("Task stopped with an error. Waiting for your next instruction.")
                         fetchSystemProcesses()
                     }
                 }
 
+                val isStillExecuting = event.type != "done" && event.type != "error"
                 val updatedList = _messages.value.toMutableList()
                 if (messageIndex < updatedList.size) {
-                    updatedList[messageIndex] = DisplayMessage("Claude", terminalLogs, isTerminal = true)
+                    updatedList[messageIndex] = DisplayMessage(
+                        sender = "Claude",
+                        content = terminalLogs,
+                        isTerminal = true,
+                        isExecuting = isStillExecuting,
+                        activeStep = if (isStillExecuting) _thinkingStatus.value else null
+                    )
                     _messages.value = updatedList
+                }
+
+                // If task just completed or failed, post explicit completion update message to the chat
+                if (event.type == "done") {
+                    val completionNotice = if ((event.exit_code ?: 0) == 0) {
+                        "✓ Task completed successfully. I have finished executing and I am waiting for more instructions."
+                    } else {
+                        "⚠️ Task completed with exit code ${event.exit_code}. Waiting for your next instruction."
+                    }
+                    val completionMsg = DisplayMessage(
+                        sender = "Claude",
+                        content = completionNotice,
+                        isTerminal = false,
+                        modelName = "claude-code"
+                    )
+                    _messages.value = _messages.value + completionMsg
+                } else if (event.type == "error") {
+                    val errorNotice = "❌ Task stopped with an error: ${event.message ?: "Unknown error"}. Waiting for your next instruction."
+                    val errorMsg = DisplayMessage(
+                        sender = "Claude",
+                        content = errorNotice,
+                        isTerminal = false,
+                        modelName = "claude-code"
+                    )
+                    _messages.value = _messages.value + errorMsg
                 }
             }
             voiceManager?.flushRemainingSpeech()
@@ -483,11 +531,26 @@ class AssistantViewModel(
             // User paused/stopped: preserve whatever terminal output was collected!
             val updatedList = _messages.value.toMutableList()
             if (messageIndex < updatedList.size) {
-                val cutText = terminalLogs + "\n🛑 [Command execution stopped by user]\n"
-                updatedList[messageIndex] = DisplayMessage("Claude", cutText, isTerminal = true)
+                val cutText = terminalLogs + "\n──────────────────────────────────────────\n🛑 [Command execution stopped by user]\n"
+                updatedList[messageIndex] = DisplayMessage(
+                    sender = "Claude",
+                    content = cutText,
+                    isTerminal = true,
+                    isExecuting = false,
+                    activeStep = null
+                )
                 _messages.value = updatedList
             }
-            _avatarLastSpoken.value = "Command stopped by user."
+            val stopNotice = "🛑 Command execution was stopped by user. Waiting for your next instruction."
+            _messages.value = _messages.value + DisplayMessage(
+                sender = "Claude",
+                content = stopNotice,
+                isTerminal = false,
+                modelName = "claude-code"
+            )
+            _avatarLastSpoken.value = stopNotice
+            voiceManager?.feedTokenToSpeech("Command execution stopped. Waiting for your next instruction.")
+            voiceManager?.flushRemainingSpeech()
         } catch (e: Exception) {
             // If task already reported completion, ignore subsequent socket close events
             if (terminalLogs.contains("✓ Completed") || terminalLogs.contains("exit code")) {
@@ -508,12 +571,27 @@ class AssistantViewModel(
             addAlert("Claude", errorSummary)
 
             val updatedList = _messages.value.toMutableList()
-            val finalMsg = terminalLogs + "\n⚠️ [Interrupted: $errorSummary]\n"
+            val finalMsg = terminalLogs + "\n──────────────────────────────────────────\n⚠️ [Interrupted: $errorSummary]\n"
             if (messageIndex < updatedList.size) {
-                updatedList[messageIndex] = DisplayMessage("Claude", finalMsg, isTerminal = true)
+                updatedList[messageIndex] = DisplayMessage(
+                    sender = "Claude",
+                    content = finalMsg,
+                    isTerminal = true,
+                    isExecuting = false,
+                    activeStep = null
+                )
                 _messages.value = updatedList
             }
-            _avatarLastSpoken.value = "Connection interrupted. Check alerts above."
+            val disconnectNotice = "⚠️ Connection interrupted: $errorSummary. Waiting for your next instruction."
+            _messages.value = _messages.value + DisplayMessage(
+                sender = "Claude",
+                content = disconnectNotice,
+                isTerminal = false,
+                modelName = "claude-code"
+            )
+            _avatarLastSpoken.value = disconnectNotice
+            voiceManager?.feedTokenToSpeech("Connection interrupted. Waiting for your next instruction.")
+            voiceManager?.flushRemainingSpeech()
         }
     }
 }
