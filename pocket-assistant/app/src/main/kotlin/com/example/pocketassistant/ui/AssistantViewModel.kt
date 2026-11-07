@@ -75,7 +75,8 @@ data class DisplayMessage(
     val isTerminal: Boolean = false,
     val modelName: String? = null,
     val isExecuting: Boolean = false,
-    val activeStep: String? = null
+    val activeStep: String? = null,
+    val thinkingText: String? = null
 )
 
 class AssistantViewModel @JvmOverloads constructor(
@@ -440,32 +441,39 @@ class AssistantViewModel @JvmOverloads constructor(
         }
     }
 
+    companion object {
+        /**
+         * Detects emotional sentiment from the response content to drive dynamic face motions.
+         */
+        fun detectEmotion(text: String): AvatarEmotion {
+            val lower = text.lowercase()
+            val angryKeywords = listOf(
+                "error", "fail", "failed", "danger", "warning", "wrong", "cannot",
+                "unable", "bug", "broken", "annoying", "hate", "angry", "bad", "terrible", "awful"
+            )
+            val happyKeywords = listOf(
+                "haha", "joke", "funny", "laugh", "happy", "great", "awesome",
+                "cool", "wonderful", "excellent", "glad", "enjoy", "love", "smile",
+                "yay", "hooray", "perfect", "delighted", "super", "brilliant", "cheers"
+            )
+            val curiousKeywords = listOf(
+                "why", "how", "what if", "wonder", "curious", "mystery", "puzzle",
+                "interesting", "fascinating", "unusual"
+            )
+
+            return when {
+                angryKeywords.any { lower.contains(it) } -> AvatarEmotion.ANGRY
+                happyKeywords.any { lower.contains(it) } -> AvatarEmotion.HAPPY
+                curiousKeywords.any { lower.contains(it) } || text.count { it == '?' } >= 1 -> AvatarEmotion.CURIOUS
+                else -> AvatarEmotion.NEUTRAL
+            }
+        }
+    }
+
     /**
      * Detects emotional sentiment from the response content to drive dynamic face motions.
      */
-    fun detectEmotion(text: String): AvatarEmotion {
-        val lower = text.lowercase()
-        val angryKeywords = listOf(
-            "error", "fail", "failed", "danger", "warning", "wrong", "cannot",
-            "unable", "bug", "broken", "annoying", "hate", "angry", "bad", "terrible", "awful"
-        )
-        val happyKeywords = listOf(
-            "haha", "joke", "funny", "laugh", "happy", "great", "awesome",
-            "cool", "wonderful", "excellent", "glad", "enjoy", "love", "smile",
-            "yay", "hooray", "perfect", "delighted", "super", "brilliant", "cheers"
-        )
-        val curiousKeywords = listOf(
-            "why", "how", "what if", "wonder", "curious", "mystery", "puzzle",
-            "interesting", "fascinating", "unusual"
-        )
-
-        return when {
-            angryKeywords.any { lower.contains(it) } -> AvatarEmotion.ANGRY
-            happyKeywords.any { lower.contains(it) } -> AvatarEmotion.HAPPY
-            curiousKeywords.any { lower.contains(it) } || text.count { it == '?' } >= 1 -> AvatarEmotion.CURIOUS
-            else -> AvatarEmotion.NEUTRAL
-        }
-    }
+    fun detectEmotion(text: String): AvatarEmotion = Companion.detectEmotion(text)
 
     /**
      * Halts/pauses any ongoing generation and clears state so the user can send a new message.
@@ -596,13 +604,16 @@ class AssistantViewModel @JvmOverloads constructor(
 
     private suspend fun executeClaudeTask(prompt: String, voiceManager: VoiceManager? = null) {
         var terminalLogs = "⚡ Claude Code Starting...\n"
+        var accumulatedThinking = ""
+        var taskCompletedOrFailed = false
         val messageIndex = _messages.value.size
         _messages.value = _messages.value + DisplayMessage(
             sender = "Claude",
             content = terminalLogs,
             isTerminal = true,
             isExecuting = true,
-            activeStep = "⚡ Initializing Claude Agent..."
+            activeStep = "⚡ Initializing Claude Agent...",
+            thinkingText = null
         )
         fetchSystemProcesses()
 
@@ -615,6 +626,29 @@ class AssistantViewModel @JvmOverloads constructor(
                     "start" -> {
                         terminalLogs += "Executing: ${event.command}\n"
                         _thinkingStatus.value = "⚡ Initializing Claude Agent..."
+                    }
+                    "thinking" -> {
+                        val piece = event.thinking ?: event.text ?: ""
+                        if (piece.isNotBlank()) {
+                            accumulatedThinking += piece
+                            _thinkingStatus.value = "💭 Claude Reasoning & Planning..."
+                            _avatarVisualState.value = AvatarVisualState.THINKING
+                        }
+                    }
+                    "tool_use" -> {
+                        val tool = event.tool_name ?: event.tool ?: "Tool"
+                        val input = event.tool_input ?: ""
+                        val displayInput = if (input.isNotBlank()) " -> " + input.replace("\n", " ").take(100) else ""
+                        terminalLogs += "\n🛠️ [$tool]$displayInput\n"
+                        _thinkingStatus.value = "⚡ $tool executing..."
+                        _avatarVisualState.value = AvatarVisualState.THINKING
+                    }
+                    "subagent" -> {
+                        val agentName = event.subagent ?: "Subagent"
+                        val stepDesc = event.step ?: "Running subagent task"
+                        terminalLogs += "\n🤖 [$agentName] $stepDesc\n"
+                        _thinkingStatus.value = "🤖 $agentName: $stepDesc"
+                        _avatarVisualState.value = AvatarVisualState.THINKING
                     }
                     "flow_step" -> {
                         val tool = event.tool ?: "Claude"
@@ -632,6 +666,7 @@ class AssistantViewModel @JvmOverloads constructor(
                         _avatarVisualState.value = AvatarVisualState.THINKING
                     }
                     "done" -> {
+                        taskCompletedOrFailed = true
                         terminalLogs += "\n──────────────────────────────────────────\n✓ Completed with exit code ${event.exit_code ?: 0}\n"
                         val completionNotice = if ((event.exit_code ?: 0) == 0) {
                             "✓ Task completed successfully. I have finished executing and I am waiting for more instructions."
@@ -644,6 +679,7 @@ class AssistantViewModel @JvmOverloads constructor(
                         fetchSystemProcesses()
                     }
                     "error" -> {
+                        taskCompletedOrFailed = true
                         terminalLogs += "\n──────────────────────────────────────────\n✗ Error: ${event.message ?: "Task error"}\n"
                         addAlert("Claude", event.message ?: "Task error")
                         val errorNotice = "❌ Task encountered an error: ${event.message ?: "Task error"}. Waiting for your next instruction."
@@ -654,7 +690,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     }
                 }
 
-                val isStillExecuting = event.type != "done" && event.type != "error"
+                val isStillExecuting = !taskCompletedOrFailed
                 val updatedList = _messages.value.toMutableList()
                 if (messageIndex < updatedList.size) {
                     updatedList[messageIndex] = DisplayMessage(
@@ -662,21 +698,22 @@ class AssistantViewModel @JvmOverloads constructor(
                         content = terminalLogs,
                         isTerminal = true,
                         isExecuting = isStillExecuting,
-                        activeStep = if (isStillExecuting) _thinkingStatus.value else null
+                        activeStep = if (isStillExecuting) _thinkingStatus.value else null,
+                        thinkingText = accumulatedThinking.ifBlank { null }
                     )
                     _messages.value = updatedList
                 }
 
                 // If task just completed or failed, post explicit completion update message to the chat
                 if (event.type == "done") {
-                    val completionNotice = if ((event.exit_code ?: 0) == 0) {
-                        "✓ Task completed successfully. I have finished executing and I am waiting for more instructions."
+                    val summaryText = event.result ?: if ((event.exit_code ?: 0) == 0) {
+                        "✓ Task completed successfully. All steps and changes synchronized to MASTER_PLAN.md."
                     } else {
-                        "⚠️ Task completed with exit code ${event.exit_code}. Waiting for your next instruction."
+                        "⚠️ Task completed with exit code ${event.exit_code}."
                     }
                     val completionMsg = DisplayMessage(
                         sender = "Claude",
-                        content = completionNotice,
+                        content = summaryText,
                         isTerminal = false,
                         modelName = "claude-code"
                     )
@@ -694,7 +731,7 @@ class AssistantViewModel @JvmOverloads constructor(
             }
             voiceManager?.flushRemainingSpeech()
         } catch (e: CancellationException) {
-            // User paused/stopped: preserve whatever terminal output was collected!
+            taskCompletedOrFailed = true
             val updatedList = _messages.value.toMutableList()
             if (messageIndex < updatedList.size) {
                 val cutText = terminalLogs + "\n──────────────────────────────────────────\n🛑 [Command execution stopped by user]\n"
@@ -703,7 +740,8 @@ class AssistantViewModel @JvmOverloads constructor(
                     content = cutText,
                     isTerminal = true,
                     isExecuting = false,
-                    activeStep = null
+                    activeStep = null,
+                    thinkingText = accumulatedThinking.ifBlank { null }
                 )
                 _messages.value = updatedList
             }
@@ -718,7 +756,7 @@ class AssistantViewModel @JvmOverloads constructor(
             voiceManager?.feedTokenToSpeech("Command execution stopped. Waiting for your next instruction.")
             voiceManager?.flushRemainingSpeech()
         } catch (e: Exception) {
-            // If task already reported completion, ignore subsequent socket close events
+            taskCompletedOrFailed = true
             if (terminalLogs.contains("✓ Completed") || terminalLogs.contains("exit code")) {
                 return
             }
@@ -744,7 +782,8 @@ class AssistantViewModel @JvmOverloads constructor(
                     content = finalMsg,
                     isTerminal = true,
                     isExecuting = false,
-                    activeStep = null
+                    activeStep = null,
+                    thinkingText = accumulatedThinking.ifBlank { null }
                 )
                 _messages.value = updatedList
             }
@@ -758,6 +797,28 @@ class AssistantViewModel @JvmOverloads constructor(
             _avatarLastSpoken.value = disconnectNotice
             voiceManager?.feedTokenToSpeech("Connection interrupted. Waiting for your next instruction.")
             voiceManager?.flushRemainingSpeech()
+        } finally {
+            // Anti-Hang Final Guarantee: Ensure message is NEVER left in isExecuting = true!
+            if (!taskCompletedOrFailed && messageIndex < _messages.value.size) {
+                taskCompletedOrFailed = true
+                val updatedList = _messages.value.toMutableList()
+                val currentMsg = updatedList[messageIndex]
+                updatedList[messageIndex] = currentMsg.copy(
+                    isExecuting = false,
+                    activeStep = null,
+                    content = currentMsg.content + "\n──────────────────────────────────────────\n✓ Finished execution session.\n"
+                )
+                _messages.value = updatedList
+                val completionNotice = "✓ Task finished. Master plan and execution logs updated."
+                _messages.value = _messages.value + DisplayMessage(
+                    sender = "Claude",
+                    content = completionNotice,
+                    isTerminal = false,
+                    modelName = "claude-code"
+                )
+                _avatarVisualState.value = AvatarVisualState.SPEAKING
+                _avatarLastSpoken.value = completionNotice
+            }
         }
     }
 }

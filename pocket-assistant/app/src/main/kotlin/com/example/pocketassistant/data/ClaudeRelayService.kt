@@ -34,13 +34,18 @@ data class ClaudeHealthResponse(
 
 @Serializable
 data class ClaudeEventChunk(
-    val type: String, // "start", "stdout", "done", "error", "heartbeat", "flow_step"
+    val type: String, // "start", "stdout", "thinking", "tool_use", "subagent", "done", "error", "heartbeat", "flow_step"
     val text: String? = null,
+    val thinking: String? = null,
     val command: String? = null,
     val exit_code: Int? = null,
     val message: String? = null,
     val elapsed_seconds: Int? = null,
     val tool: String? = null,
+    val tool_name: String? = null,
+    val tool_input: String? = null,
+    val subagent: String? = null,
+    val result: String? = null,
     val step: String? = null,
     val agent: String? = null,
     val active_tool: String? = null,

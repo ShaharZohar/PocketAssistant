@@ -631,6 +631,22 @@ fun MessageBubble(msg: DisplayMessage) {
                                     )
                                 }
                             }
+                        } else {
+                            val isSuccess = !msg.content.contains("✗ Error") && !msg.content.contains("Interrupted")
+                            Surface(
+                                color = if (isSuccess) Color(0x2200FF7F) else Color(0x33FFB300),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, if (isSuccess) Color(0xFF00FF7F).copy(alpha = 0.5f) else Color(0xFFFFB300).copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = if (isSuccess) "✓ COMPLETED" else "⚠️ FINISHED",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSuccess) Color(0xFF00FF7F) else Color(0xFFFFB300),
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 
@@ -642,6 +658,38 @@ fun MessageBubble(msg: DisplayMessage) {
                             color = Color(0xFF00FF7F),
                             trackColor = Color(0x2200FF7F)
                         )
+                    }
+
+                    // Optional Streaming Thinking Section
+                    if (!msg.thinkingText.isNullOrBlank()) {
+                        Surface(
+                            color = Color(0xFF161A24),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color(0xFF384358)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "💭 Thinking & Reasoning",
+                                        color = Color(0xFF79A2D8),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = msg.thinkingText,
+                                    color = Color(0xFFC0CAD6),
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
                     }
 
                     // Terminal Code Output

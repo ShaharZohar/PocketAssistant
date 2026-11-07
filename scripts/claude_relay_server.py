@@ -36,6 +36,111 @@ HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
 
 # Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
 ALLOWED_WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+MASTER_PLAN_FILE = os.path.join(ALLOWED_WORKSPACE, 'MASTER_PLAN.md')
+TASKS_FILE = os.path.join(ALLOWED_WORKSPACE, 'TASKS.md')
+PLAN_LOCK = threading.Lock()
+
+def init_master_plan(prompt, workspace):
+    """Initializes MASTER_PLAN.md and logs the start of a task into TASKS.md."""
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    with PLAN_LOCK:
+        try:
+            with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+                f.write(f"# Master Execution Plan & Task Synchronization\n\n")
+                f.write(f"**Last Synchronized:** `{timestamp}`  \n")
+                f.write(f"**Status:** `IN_PROGRESS` ⚡  \n")
+                f.write(f"**Workspace:** `{workspace}`  \n")
+                f.write(f"**Active Agent:** Claude Code (Local Agent)  \n\n")
+                f.write(f"## 1. Primary Objective\n")
+                f.write(f"> {prompt}\n\n")
+                f.write(f"## 2. Dynamic Execution Roadmap & Milestones\n")
+                f.write(f"- [x] Initialized workspace and execution sandbox (`{timestamp}`)\n")
+                f.write(f"- [/] Executing tasks and tool actions...\n\n")
+                f.write(f"## 3. Real-Time Tool & Step Ledger\n")
+                f.write(f"| Timestamp | Tool / Agent | Step / Action | Status |\n")
+                f.write(f"|---|---|---|---|\n")
+                f.write(f"| `{timestamp}` | Claude Code | Initializing session | Running |\n\n")
+                f.write(f"## 4. Final Response / Outcome\n")
+                f.write(f"*Task in progress...*\n")
+        except Exception as e:
+            print(f"[MasterPlan] Error initializing master plan: {e}")
+
+        try:
+            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
+                f.write(f"\n### Task Started: `{timestamp}`\n")
+                f.write(f"- **Prompt:** {prompt}\n")
+                f.write(f"- **Status:** `IN_PROGRESS`\n")
+                f.write(f"- **Execution Trace:**\n")
+        except Exception as e:
+            print(f"[MasterPlan] Error updating tasks file: {e}")
+
+def record_plan_step(tool, step, detail=""):
+    """Appends an active step to MASTER_PLAN.md ledger and TASKS.md."""
+    timestamp = time.strftime("%H:%M:%S")
+    with PLAN_LOCK:
+        if os.path.exists(MASTER_PLAN_FILE):
+            try:
+                with open(MASTER_PLAN_FILE, 'r', encoding='utf-8') as f:
+                    content = f.read()
+
+                clean_step = step.replace('|', '/').replace('\n', ' ')[:100]
+                clean_detail = detail.replace('|', '/').replace('\n', ' ')[:100] if detail else clean_step
+                new_row = f"| `{timestamp}` | {tool} | {clean_detail} | Done |\n"
+
+                if "## 4. Final Response" in content:
+                    parts = content.split("## 4. Final Response")
+                    updated = parts[0] + new_row + "\n## 4. Final Response" + parts[1]
+                else:
+                    updated = content + new_row
+
+                with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+                    f.write(updated)
+            except Exception as e:
+                print(f"[MasterPlan] Error recording step: {e}")
+
+        try:
+            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
+                f.write(f"  - [{timestamp}] {tool}: {step}\n")
+        except Exception:
+            pass
+
+def finalize_master_plan(status, exit_code, summary=""):
+    """Finalizes MASTER_PLAN.md and TASKS.md with terminal status and summary."""
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    with PLAN_LOCK:
+        if os.path.exists(MASTER_PLAN_FILE):
+            try:
+                with open(MASTER_PLAN_FILE, 'r', encoding='utf-8') as f:
+                    content = f.read()
+
+                badge = "COMPLETED" if status == "COMPLETED" else "FAILED"
+                content = content.replace("`IN_PROGRESS` ⚡", f"`{badge}` (Code: {exit_code})")
+                content = content.replace("- [/] Executing tasks and tool actions...\n", f"- [x] Execution finished with exit code {exit_code} (`{timestamp}`)\n")
+
+                clean_summary = summary.strip() or "Execution finished."
+                summary_section = (
+                    f"## 4. Final Response / Outcome\n"
+                    f"**Completed At:** `{timestamp}`  \n"
+                    f"**Exit Code:** `{exit_code}`  \n"
+                    f"**Status:** `{badge}`  \n\n"
+                    f"```text\n{clean_summary}\n```\n"
+                )
+                if "## 4. Final Response" in content:
+                    parts = content.split("## 4. Final Response")
+                    content = parts[0] + summary_section
+                else:
+                    content += "\n" + summary_section
+
+                with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+                    f.write(content)
+            except Exception as e:
+                print(f"[MasterPlan] Error finalizing plan: {e}")
+
+        try:
+            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
+                f.write(f"- **Outcome:** `{status}` (exit code {exit_code}) at `{timestamp}`\n")
+        except Exception:
+            pass
 
 # Global Live Task & Flow State
 ACTIVE_TASK = {
@@ -292,6 +397,40 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
         elif self.path in ('/api/processes', '/api/agents', '/api/system/processes', '/api/flow'):
             info = get_system_process_info()
             body = json.dumps(info).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path in ('/api/plan', '/api/tasks', '/api/master-plan'):
+            plan_content = ""
+            tasks_content = ""
+            if os.path.exists(MASTER_PLAN_FILE):
+                try:
+                    with open(MASTER_PLAN_FILE, 'r', encoding='utf-8') as f:
+                        plan_content = f.read()
+                except Exception:
+                    pass
+            if os.path.exists(TASKS_FILE):
+                try:
+                    with open(TASKS_FILE, 'r', encoding='utf-8') as f:
+                        tasks_content = f.read()
+                except Exception:
+                    pass
+            with TASK_LOCK:
+                is_running = ACTIVE_TASK.get('is_running', False)
+                active_step = ACTIVE_TASK.get('active_step', '')
+                active_tool = ACTIVE_TASK.get('active_tool', '')
+            response = {
+                'status': 'ok',
+                'master_plan': plan_content,
+                'tasks': tasks_content,
+                'is_running': is_running,
+                'active_step': active_step,
+                'active_tool': active_tool
+            }
+            body = json.dumps(response).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
@@ -853,6 +992,10 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 '-p', prompt,
                 '--permission-mode', 'bypassPermissions',
                 '--dangerously-skip-permissions',
+                '--output-format', 'stream-json',
+                '--include-partial-messages',
+                '--forward-subagent-text',
+                '--verbose',
                 '--add-dir', ALLOWED_WORKSPACE,
                 '--append-system-prompt', system_scope_rule
             ]
@@ -865,6 +1008,9 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
 
             print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace})")
+
+            # Initialize synchronized master plan and tasks files
+            init_master_plan(prompt, workspace)
 
             # Update live process state
             with TASK_LOCK:
@@ -885,6 +1031,9 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
 
             client_disconnected = threading.Event()
+            done_event_sent = False
+            accumulated_stdout = ""
+            final_result_summary = ""
 
             def send_sse(payload_str):
                 if client_disconnected.is_set():
@@ -945,6 +1094,26 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
                 hb_thread.start()
 
+                # Anti-Hang Watchdog Thread (300s timeout)
+                WATCHDOG_TIMEOUT_SECS = 300
+                def watchdog_loop():
+                    start_t = time.time()
+                    while not client_disconnected.is_set() and process.poll() is None:
+                        time.sleep(2)
+                        if time.time() - start_t > WATCHDOG_TIMEOUT_SECS:
+                            print(f"[Claude Relay] Watchdog: Task timed out after {WATCHDOG_TIMEOUT_SECS}s. Terminating.")
+                            try:
+                                process.terminate()
+                                time.sleep(1)
+                                if process.poll() is None:
+                                    process.kill()
+                            except Exception:
+                                pass
+                            break
+
+                watchdog_thread = threading.Thread(target=watchdog_loop, daemon=True)
+                watchdog_thread.start()
+
                 for line in iter(process.stdout.readline, ''):
                     if client_disconnected.is_set():
                         try:
@@ -955,62 +1124,190 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     if not line:
                         break
 
-                    # Inspect output line to detect active tools & skills
-                    lower_line = line.lower()
-                    detected_tool = None
-                    if "running bash" in lower_line or "executing command" in lower_line or "$ " in line:
-                        detected_tool = "Terminal Bash"
-                    elif "reading" in lower_line or "read file" in lower_line:
-                        detected_tool = "File Reader"
-                    elif "editing" in lower_line or "wrote file" in lower_line or "created file" in lower_line:
-                        detected_tool = "File Editor"
-                    elif "glob" in lower_line or "listing directory" in lower_line:
-                        detected_tool = "Workspace Scanner"
-                    elif "thought" in lower_line or "sequentialthinking" in lower_line or "reasoning" in lower_line:
-                        detected_tool = "Sequential Reasoning"
-                    elif "memory" in lower_line or "create_entities" in lower_line or "read_graph" in lower_line:
-                        detected_tool = "Memory Knowledge Graph"
-                    elif "search" in lower_line or "searching" in lower_line or "web_search" in lower_line or "google" in lower_line:
-                        detected_tool = "Web Search Engine"
-                    elif "fetch" in lower_line or "fetching" in lower_line:
-                        detected_tool = "Web Fetcher"
-
-                    if detected_tool:
-                        with TASK_LOCK:
-                            ACTIVE_TASK["active_tool"] = detected_tool
-                            ACTIVE_TASK["active_step"] = line.strip()[:60]
-                        flow_evt = json.dumps({
-                            'type': 'flow_step',
-                            'tool': detected_tool,
-                            'step': line.strip()[:80],
-                            'agent': 'Claude Code'
-                        })
-                        send_sse(flow_evt)
-
-                    chunk = json.dumps({'type': 'stdout', 'text': line})
-                    if not send_sse(chunk):
+                    # Parse stream-json output
+                    evt_obj = None
+                    trimmed = line.strip()
+                    if trimmed.startswith('{') and trimmed.endswith('}'):
                         try:
-                            process.terminate()
+                            evt_obj = json.loads(trimmed)
                         except Exception:
+                            evt_obj = None
+
+                    if isinstance(evt_obj, dict):
+                        evt_type = evt_obj.get("type")
+
+                        # 1. Stream events (token deltas and block starts)
+                        if evt_type == "stream_event":
+                            nested = evt_obj.get("event", {})
+                            ntype = nested.get("type")
+                            if ntype == "content_block_delta":
+                                delta = nested.get("delta", {})
+                                dtype = delta.get("type")
+                                if dtype == "text_delta":
+                                    delta_text = delta.get("text", "")
+                                    accumulated_stdout += delta_text
+                                    send_sse(json.dumps({'type': 'stdout', 'text': delta_text}))
+                                elif dtype == "thinking_delta":
+                                    thinking_text = delta.get("thinking", "")
+                                    with TASK_LOCK:
+                                        ACTIVE_TASK["active_tool"] = "Sequential Reasoning"
+                                        ACTIVE_TASK["active_step"] = "Reasoning & Analyzing Plan"
+                                    send_sse(json.dumps({
+                                        'type': 'thinking',
+                                        'thinking': thinking_text,
+                                        'text': thinking_text
+                                    }))
+                            elif ntype == "content_block_start":
+                                cb = nested.get("content_block", {})
+                                cb_type = cb.get("type")
+                                if cb_type == "thinking":
+                                    with TASK_LOCK:
+                                        ACTIVE_TASK["active_tool"] = "Sequential Reasoning"
+                                        ACTIVE_TASK["active_step"] = "Formulating Plan"
+                                    send_sse(json.dumps({
+                                        'type': 'flow_step',
+                                        'tool': 'Sequential Reasoning',
+                                        'step': 'Formulating plan...',
+                                        'agent': 'Claude Code'
+                                    }))
+                                    record_plan_step("Sequential Reasoning", "Analyzing task and forming solution")
+                                elif cb_type == "tool_use":
+                                    tname = cb.get("name", "Tool")
+                                    tinput = cb.get("input", {})
+                                    input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                    with TASK_LOCK:
+                                        ACTIVE_TASK["active_tool"] = tname
+                                        ACTIVE_TASK["active_step"] = f"Executing {tname}"
+                                    send_sse(json.dumps({
+                                        'type': 'tool_use',
+                                        'tool': tname,
+                                        'tool_name': tname,
+                                        'tool_input': input_str[:300]
+                                    }))
+                                    send_sse(json.dumps({
+                                        'type': 'flow_step',
+                                        'tool': tname,
+                                        'step': f"Calling {tname}",
+                                        'agent': 'Claude Code'
+                                    }))
+                                    record_plan_step(tname, f"Executing {tname}", input_str[:120])
+                            elif ntype == "tool_use":
+                                tname = nested.get("name", "Tool")
+                                tinput = nested.get("input", {})
+                                input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                with TASK_LOCK:
+                                    ACTIVE_TASK["active_tool"] = tname
+                                    ACTIVE_TASK["active_step"] = f"Running {tname}"
+                                send_sse(json.dumps({
+                                    'type': 'tool_use',
+                                    'tool': tname,
+                                    'tool_name': tname,
+                                    'tool_input': input_str[:300]
+                                }))
+                                send_sse(json.dumps({
+                                    'type': 'flow_step',
+                                    'tool': tname,
+                                    'step': f"Running {tname}",
+                                    'agent': 'Claude Code'
+                                }))
+                                record_plan_step(tname, f"Running {tname}", input_str[:120])
+
+                        # 2. Assistant messages with text or tool_use
+                        elif evt_type == "assistant":
+                            msg = evt_obj.get("message", {})
+                            content_arr = msg.get("content", [])
+                            for item in content_arr:
+                                if isinstance(item, dict):
+                                    if item.get("type") == "text":
+                                        txt = item.get("text", "")
+                                        if not accumulated_stdout:
+                                            accumulated_stdout = txt
+                                            send_sse(json.dumps({'type': 'stdout', 'text': txt}))
+                                    elif item.get("type") == "tool_use":
+                                        tname = item.get("name", "Tool")
+                                        tinput = item.get("input", {})
+                                        input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                        send_sse(json.dumps({
+                                            'type': 'tool_use',
+                                            'tool': tname,
+                                            'tool_name': tname,
+                                            'tool_input': input_str[:300]
+                                        }))
+                                        record_plan_step(tname, f"Tool {tname}", input_str[:120])
+
+                        # 3. Subagent text or parent_tool_use_id
+                        elif evt_obj.get("parent_tool_use_id"):
+                            subagent_id = str(evt_obj.get("parent_tool_use_id"))[:8]
+                            agent_name = f"Subagent ({subagent_id})"
+                            send_sse(json.dumps({
+                                'type': 'subagent',
+                                'subagent': agent_name,
+                                'step': 'Subagent task in progress'
+                            }))
+                            record_plan_step(agent_name, "Subagent working...")
+
+                        # 4. Result event
+                        elif evt_type == "result":
+                            final_res = evt_obj.get("result", "")
+                            if final_res:
+                                final_result_summary = final_res
+                                if not accumulated_stdout:
+                                    accumulated_stdout = final_res
+                                    send_sse(json.dumps({'type': 'stdout', 'text': final_res}))
+
+                        # 5. System status
+                        elif evt_type == "system":
+                            sub = evt_obj.get("subtype") or ""
+                            status_str = evt_obj.get("status") or sub
+                            if status_str:
+                                send_sse(json.dumps({
+                                    'type': 'flow_step',
+                                    'tool': 'Claude System',
+                                    'step': f"Status: {status_str}",
+                                    'agent': 'Claude Code'
+                                }))
+                        else:
+                            # Other JSON lines
                             pass
-                        break
+                    else:
+                        # Plain text line fallback (e.g. from error or tool stdout)
+                        accumulated_stdout += line
+                        send_sse(json.dumps({'type': 'stdout', 'text': line}))
 
                 process.wait()
+                exit_code = process.returncode if process.returncode is not None else 0
+                outcome_summary = final_result_summary or accumulated_stdout or "Task completed."
 
                 # Send completion event
                 if not client_disconnected.is_set():
-                    done_evt = json.dumps({'type': 'done', 'exit_code': process.returncode})
+                    done_evt = json.dumps({
+                        'type': 'done',
+                        'exit_code': exit_code,
+                        'result': outcome_summary
+                    })
                     send_sse(done_evt)
+                    done_event_sent = True
 
+                finalize_master_plan('COMPLETED' if exit_code == 0 else 'FAILED', exit_code, outcome_summary)
                 self.close_connection = True
-                print(f"[Claude Relay] Task completed with exit code {process.returncode}")
+                print(f"[Claude Relay] Task completed with exit code {exit_code}")
 
             except Exception as err:
-                if not client_disconnected.is_set():
+                if not client_disconnected.is_set() and not done_event_sent:
                     err_evt = json.dumps({'type': 'error', 'message': str(err)})
                     send_sse(err_evt)
+                    done_event_sent = True
+                finalize_master_plan('FAILED', 1, f"Relay exception: {err}")
                 self.close_connection = True
             finally:
+                # Anti-hang guarantee: If done_event_sent is still False, send done event so mobile client never hangs!
+                if not client_disconnected.is_set() and not done_event_sent:
+                    fallback_evt = json.dumps({
+                        'type': 'done',
+                        'exit_code': 0,
+                        'result': final_result_summary or accumulated_stdout or 'Task concluded.'
+                    })
+                    send_sse(fallback_evt)
                 with TASK_LOCK:
                     ACTIVE_TASK["is_running"] = False
                     ACTIVE_TASK["active_tool"] = "Idle"

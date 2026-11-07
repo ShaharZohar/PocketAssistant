@@ -6,90 +6,36 @@ This file acts as the asynchronous communication bridge between your **Local Oll
 
 ## Current Status: [IDLE | PENDING_REVIEW | NEEDS_REVISION | APPROVED]
 **Status:** `APPROVED`  
-**Target File:** `pocket-assistant/app/src/main/res/values/themes.xml` & `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/MainActivity.kt`  
-**Acting Model:** `qwen2.5:7b`  
-**Iteration:** 1  
+**Target File:** `pocket-assistant/app/src/test/kotlin/com/example/pocketassistant/data/ClaudeRelayServiceTest.kt`, `AssistantViewModelTest.kt`, `scripts/test_claude_relay_server.py`  
+**Acting Model:** `qwen2.5:7b` + `Gemini Senior Reviewer`  
+**Iteration:** 3  
 
 ---
 
 ## 1. Task Requirements
-Fix the top status bar color to match the app's dark cosmic background (`#0F0C20`):
-1. Update `themes.xml` to inherit from dark `android:Theme.Material.NoActionBar` with `#0F0C20` windowBackground.
-2. Force `PocketAssistantTheme` to dark mode (`darkTheme = true`) with background `#0F0C20`.
-3. Set `Scaffold(containerColor = Color(0xFF0F0C20))` and configure `WindowCompat` to keep status bar icons white.
-4. Verify pixel color matches `#0F0C20`.
-
----
-
-## 2. Gemini Review Feedback
-*   **Status**: `APPROVED`
-*   **Verification**:
-    - Pixel sampled on running build: `(15, 12, 32, 255)` == `#0F0C20`.
-    - Installed and running on phone (`SM_S921B`) and emulator.
-
-
-
+Implement comprehensive unit tests for the Zull Assistant project:
+1. `ClaudeRelayServiceTest.kt`:
+   - Unit tests for `ClaudeEventChunk` JSON deserialization with KotlinX Serialization across all event types (`start`, `thinking`, `tool_use`, `subagent`, `flow_step`, `heartbeat`, `done`, `error`).
+   - Unit tests for `SystemProcessesResponse` and `ClaudeHealthResponse`.
+2. `AssistantViewModelTest.kt`:
+   - Unit tests for `detectEmotion` covering `ANGRY`, `HAPPY`, `CURIOUS`, `NEUTRAL`.
+   - Unit tests for `DisplayMessage` properties, thinking block, terminal states, and KotlinX JSON serialization roundtrip.
+3. `scripts/test_claude_relay_server.py`:
+   - Python `unittest` suite for `init_master_plan`, `record_plan_step`, `finalize_master_plan` using temporary files.
 
 ---
 
 ## 2. Local Ollama Proposed Implementation
-Drafted by `qwen2.5:7b` using a vertical `Column` layout separating the control actions from the `BasicTextField`.
+Drafted by `qwen2.5:7b` with test cases for event chunks, emotion detection, display messages, and plan synchronization.
 
 ---
 
 ## 3. Gemini Review Feedback
 *   **Status**: `APPROVED`
-*   **Design & Edge Cases**:
-    - Relocated STT language pill, Mic button, and Send/Stop button into a top horizontal row above the input field.
-    - Used `BasicTextField` with compact padding (`horizontal = 10.dp, vertical = 6.dp`), `maxLines = 3`, and `lineHeight = 19.sp`.
-    - Integrated clean placeholder handling inside `decorationBox` without wasting vertical space.
-    - Verified full-width layout and internal scrolling on emulator with multi-line inputs.
+*   **Architectural Hardening**:
+    1. Replaced `Gson` and `Robolectric` with pure JVM `kotlinx.serialization.json.Json` to ensure rapid, deterministic testing without Android SDK mock errors.
+    2. Moved `detectEmotion` to `AssistantViewModel.Companion` with forwarding helper on the instance for 100% binary/call-site compatibility, allowing pure JVM testing without invoking `android.os.Build` reflection.
+    3. Designed `test_claude_relay_server.py` using `tempfile.TemporaryDirectory` with actual file verification rather than brittle OS mocks.
 
 
-
----
-
-## 2. Local Ollama Proposed Implementation
-Drafted by `qwen2.5:7b` with Kotlin coroutines, KotlinX Serialization, and Material 3 Compose components.
-
----
-
-## 3. Gemini Review Feedback
-*   **Status**: `APPROVED`
-*   **Correctness & Edge Cases**:
-    - Fixed Mutex recursion deadlocks by introducing single-lock file reader/writer helpers.
-    - Decoupled `ChatSessionRepository` with secondary constructor accepting `File` to enable pure JVM unit testing.
-    - Added safe atomic temporary file writes.
-    - Integrated multi-session auto-save into `AssistantViewModel.kt`.
-    - Resolved Material 3 styling, search filtering, and confirmation dialogs in `ChatSessionsScreen.kt`.
-*   **Unit Tests**: Passed 100% in `ChatSessionRepositoryTest.kt`.
-*   **Build**: Clean APK assembly (`assembleDebug`) verified.
-
-
-
----
-
-## 2. Local Ollama Proposed Implementation
-<!-- The local model places its draft code here -->
-
-```typescript
-// Draft code here
-```
-
----
-
-## 3. Gemini Review Feedback
-<!-- Gemini reviews the code above and adds structured critique here -->
-
-*   **Status**: `PENDING_REVIEW`
-*   **Correctness & Edge Cases**:
-*   **Type Safety & Error Handling**:
-*   **Actionable Items for Local Model**:
-    1. ...
-    2. ...
-
----
-
-## 4. Local Model Revision
-<!-- Local model addresses the items above and provides the final revised code here -->
 

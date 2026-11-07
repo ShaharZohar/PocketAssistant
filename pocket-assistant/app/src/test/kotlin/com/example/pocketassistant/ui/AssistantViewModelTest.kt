@@ -1,0 +1,96 @@
+package com.example.pocketassistant.ui
+
+import kotlinx.serialization.json.Json
+import org.junit.Assert.*
+import org.junit.Test
+
+class AssistantViewModelTest {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    @Test
+    fun testDetectEmotion_angryKeywords() {
+        assertEquals(AvatarEmotion.ANGRY, AssistantViewModel.detectEmotion("An error occurred during build"))
+        assertEquals(AvatarEmotion.ANGRY, AssistantViewModel.detectEmotion("This test failed completely"))
+        assertEquals(AvatarEmotion.ANGRY, AssistantViewModel.detectEmotion("Found a dangerous bug"))
+        assertEquals(AvatarEmotion.ANGRY, AssistantViewModel.detectEmotion("Unable to connect to server"))
+    }
+
+    @Test
+    fun testDetectEmotion_happyKeywords() {
+        assertEquals(AvatarEmotion.HAPPY, AssistantViewModel.detectEmotion("Haha that is so funny!"))
+        assertEquals(AvatarEmotion.HAPPY, AssistantViewModel.detectEmotion("Awesome work, everything works great!"))
+        assertEquals(AvatarEmotion.HAPPY, AssistantViewModel.detectEmotion("Perfect, wonderful result!"))
+        assertEquals(AvatarEmotion.HAPPY, AssistantViewModel.detectEmotion("Cheers and have a smile!"))
+    }
+
+    @Test
+    fun testDetectEmotion_curiousKeywordsAndQuestions() {
+        assertEquals(AvatarEmotion.CURIOUS, AssistantViewModel.detectEmotion("Why did the build succeed?"))
+        assertEquals(AvatarEmotion.CURIOUS, AssistantViewModel.detectEmotion("How does the relay server work?"))
+        assertEquals(AvatarEmotion.CURIOUS, AssistantViewModel.detectEmotion("What if we change the port?"))
+        assertEquals(AvatarEmotion.CURIOUS, AssistantViewModel.detectEmotion("Could this be a mystery?"))
+        assertEquals(AvatarEmotion.CURIOUS, AssistantViewModel.detectEmotion("Is it ready?"))
+    }
+
+    @Test
+    fun testDetectEmotion_neutralDefaults() {
+        assertEquals(AvatarEmotion.NEUTRAL, AssistantViewModel.detectEmotion("Running git status."))
+        assertEquals(AvatarEmotion.NEUTRAL, AssistantViewModel.detectEmotion("The file contains 20 lines."))
+        assertEquals(AvatarEmotion.NEUTRAL, AssistantViewModel.detectEmotion("Initialized workspace."))
+    }
+
+    @Test
+    fun testDisplayMessage_initializationAndDefaults() {
+        val msg = DisplayMessage(
+            sender = "Claude",
+            content = "⚡ Executing command...",
+            isTerminal = true,
+            isExecuting = true,
+            activeStep = "Running Bash",
+            thinkingText = "Planning command..."
+        )
+
+        assertEquals("Claude", msg.sender)
+        assertEquals("⚡ Executing command...", msg.content)
+        assertTrue(msg.isTerminal)
+        assertTrue(msg.isExecuting)
+        assertEquals("Running Bash", msg.activeStep)
+        assertEquals("Planning command...", msg.thinkingText)
+    }
+
+    @Test
+    fun testDisplayMessage_serializationRoundtrip() {
+        val original = DisplayMessage(
+            sender = "Claude",
+            content = "All tests passed.",
+            isTerminal = true,
+            modelName = "claude-code",
+            isExecuting = false,
+            activeStep = null,
+            thinkingText = "Reasoning completed."
+        )
+
+        val serialized = json.encodeToString(DisplayMessage.serializer(), original)
+        val decoded = json.decodeFromString<DisplayMessage>(serialized)
+
+        assertEquals(original.sender, decoded.sender)
+        assertEquals(original.content, decoded.content)
+        assertEquals(original.isTerminal, decoded.isTerminal)
+        assertEquals(original.modelName, decoded.modelName)
+        assertEquals(original.isExecuting, decoded.isExecuting)
+        assertNull(decoded.activeStep)
+        assertEquals(original.thinkingText, decoded.thinkingText)
+    }
+
+    @Test
+    fun testAssistantModeEnum() {
+        val modes = AssistantMode.values()
+        assertEquals(2, modes.size)
+        assertTrue(modes.contains(AssistantMode.OLLAMA_CHAT))
+        assertTrue(modes.contains(AssistantMode.CLAUDE_CODE))
+    }
+}
