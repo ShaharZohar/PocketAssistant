@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -30,9 +31,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.example.pocketassistant.ui.AssistantScreen
 import com.example.pocketassistant.ui.AssistantViewModel
 import com.example.pocketassistant.ui.AvatarScreen
+import com.example.pocketassistant.ui.ChatSessionsScreen
 import com.example.pocketassistant.ui.theme.PocketAssistantTheme
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.delay
@@ -53,9 +56,12 @@ class MainActivity : ComponentActivity() {
         voiceManager = VoiceManager(this)
         checkAndRequestAudioPermission()
 
-        // Match system bar colors to dark cosmic theme
+        // Match system bar colors to dark cosmic theme and ensure status icons are light (white)
         window.statusBarColor = android.graphics.Color.parseColor("#0F0C20")
         window.navigationBarColor = android.graphics.Color.parseColor("#090714")
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
 
         setContent {
             PocketAssistantTheme {
@@ -88,6 +94,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = Color(0xFF0F0C20),
                     bottomBar = {
                         if (!isLandscape) {
                             Surface(
@@ -151,6 +158,31 @@ class MainActivity : ComponentActivity() {
                                             indicatorColor = Color(0x2E00E5FF)
                                         )
                                     )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 2,
+                                        onClick = { selectedTab = 2 },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Forum,
+                                                contentDescription = "Sessions",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "Sessions",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00E5FF),
+                                            selectedTextColor = Color(0xFF00E5FF),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00E5FF)
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -162,23 +194,49 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding)
                     ) {
                         if (isLandscape) {
-                            // Full-screen AI Avatar with Chat Peek button in landscape
-                            AvatarScreen(
-                                viewModel = viewModel,
-                                voiceManager = voiceManager,
-                                isLandscape = true
-                            )
+                            if (selectedTab == 2) {
+                                ChatSessionsScreen(
+                                    viewModel = viewModel,
+                                    onSelectSession = { sessionId ->
+                                        viewModel.switchSession(sessionId, voiceManager)
+                                        selectedTab = 0
+                                    },
+                                    onNewChat = {
+                                        viewModel.createNewSession("New Chat", voiceManager)
+                                        selectedTab = 0
+                                    },
+                                    isLandscape = true
+                                )
+                            } else {
+                                // Full-screen AI Avatar with Chat Peek button in landscape
+                                AvatarScreen(
+                                    viewModel = viewModel,
+                                    voiceManager = voiceManager,
+                                    isLandscape = true
+                                )
+                            }
                         } else {
-                            if (selectedTab == 0) {
-                                AssistantScreen(
+                            when (selectedTab) {
+                                0 -> AssistantScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
                                     isLandscape = false
                                 )
-                            } else {
-                                AvatarScreen(
+                                1 -> AvatarScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
+                                    isLandscape = false
+                                )
+                                2 -> ChatSessionsScreen(
+                                    viewModel = viewModel,
+                                    onSelectSession = { sessionId ->
+                                        viewModel.switchSession(sessionId, voiceManager)
+                                        selectedTab = 0
+                                    },
+                                    onNewChat = {
+                                        viewModel.createNewSession("New Chat", voiceManager)
+                                        selectedTab = 0
+                                    },
                                     isLandscape = false
                                 )
                             }

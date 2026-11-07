@@ -9,6 +9,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,13 +17,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -34,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -281,130 +285,177 @@ fun AssistantScreen(
                     RealtimeAudioWaveform(rmsLevel = rmsLevel)
                 }
 
-                // Bottom Input Bar with Stop & Send
+                // Bottom Input Bar: Control buttons (Language, Mic, Send/Stop) above, compact text field below
                 Surface(
                     color = Color(0xD90D0A1C),
                     tonalElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        TextField(
+                        // Actions Row ABOVE the text input
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Left: STT Language quick toggle pill
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    sttEngine == VoiceManager.STT_IVRIT_ONNX -> Color(0xFF2E7D32)
+                                    sttLanguage == VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
+                                    sttLanguage == VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
+                                    else -> Color(0xFF6A1B9A)
+                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val nextLang = when (sttLanguage) {
+                                            VoiceManager.STT_LANG_HEBREW -> VoiceManager.STT_LANG_ENGLISH
+                                            VoiceManager.STT_LANG_ENGLISH -> VoiceManager.STT_LANG_AUTO
+                                            else -> VoiceManager.STT_LANG_HEBREW
+                                        }
+                                        voiceManager.setSttLanguage(nextLang)
+                                    }
+                            ) {
+                                Text(
+                                    text = when {
+                                        sttEngine == VoiceManager.STT_IVRIT_ONNX -> "🇮🇱 ivrit"
+                                        sttLanguage == VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
+                                        sttLanguage == VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
+                                        else -> "🌐 Auto"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            // Right: Mic and Stop/Send action buttons
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                // Mic Button
+                                IconButton(
+                                    onClick = {
+                                        if (isListening) {
+                                            voiceManager.finishListeningSession()
+                                        } else {
+                                            voiceManager.startListening()
+                                        }
+                                    },
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = if (isListening) Color(0xFFE53935) else Color(0x33FFFFFF),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = "Voice Input",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                // Action Button: Stop/Pause if processing, Send if ready
+                                if (isProcessing) {
+                                    IconButton(
+                                        onClick = { viewModel.cancelCurrentTask(voiceManager) },
+                                        colors = IconButtonDefaults.iconButtonColors(
+                                            containerColor = Color(0xFFD32F2F),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Stop,
+                                            contentDescription = "Stop Task",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            if (textInput.isNotBlank()) {
+                                                viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
+                                                textInput = ""
+                                            }
+                                        },
+                                        enabled = textInput.isNotBlank(),
+                                        colors = IconButtonDefaults.iconButtonColors(
+                                            containerColor = Color(0xFF7C4DFF),
+                                            contentColor = Color.White,
+                                            disabledContainerColor = Color(0x22FFFFFF),
+                                            disabledContentColor = Color(0x44FFFFFF)
+                                        ),
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Type Message Field (full width, less padding, max 3 lines, internal scroll)
+                        BasicTextField(
                             value = textInput,
                             onValueChange = { textInput = it },
-                            placeholder = {
-                                Text(
-                                    if (isListening) {
-                                        if (spokenText.isNotBlank()) "Listening: \"$spokenText\"..." else "Listening... (speak to type)"
-                                    } else if (isProcessing) {
-                                        "Task running... (type new or stop)"
-                                    } else {
-                                        "Type message..."
-                                    }
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                            maxLines = 3,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color(0x22FFFFFF),
-                                unfocusedContainerColor = Color(0x1AFFFFFF),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            ),
-                            shape = RoundedCornerShape(24.dp)
-                        )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        // STT Language quick toggle pill
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = when {
-                                sttEngine == VoiceManager.STT_IVRIT_ONNX -> Color(0xFF2E7D32)
-                                sttLanguage == VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
-                                sttLanguage == VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
-                                else -> Color(0xFF6A1B9A)
-                            },
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    val nextLang = when (sttLanguage) {
-                                        VoiceManager.STT_LANG_HEBREW -> VoiceManager.STT_LANG_ENGLISH
-                                        VoiceManager.STT_LANG_ENGLISH -> VoiceManager.STT_LANG_AUTO
-                                        else -> VoiceManager.STT_LANG_HEBREW
-                                    }
-                                    voiceManager.setSttLanguage(nextLang)
-                                }
-                        ) {
-                            Text(
-                                text = when {
-                                    sttEngine == VoiceManager.STT_IVRIT_ONNX -> "🇮🇱 ivrit"
-                                    sttLanguage == VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
-                                    sttLanguage == VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
-                                    else -> "🌐 Auto"
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                .fillMaxWidth()
+                                .background(
+                                    color = Color(0x22FFFFFF),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = Color(0x33FFFFFF),
+                                    shape = RoundedCornerShape(12.dp)
+                                ),
+                            maxLines = 3,
+                            textStyle = TextStyle(
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 7.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        // Mic Button
-                        IconButton(
-                            onClick = {
-                                if (isListening) {
-                                    voiceManager.finishListeningSession()
-                                } else {
-                                    voiceManager.startListening()
-                                }
-                            },
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = if (isListening) Color(0xFFE53935) else Color(0x33FFFFFF),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(Icons.Default.Mic, contentDescription = "Voice Input")
-                        }
-
-                        // Action Button: Stop/Pause if processing, Send if ready
-                        if (isProcessing) {
-                            IconButton(
-                                onClick = { viewModel.cancelCurrentTask(voiceManager) },
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color(0xFFD32F2F),
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Icon(Icons.Default.Stop, contentDescription = "Stop Task")
-                            }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    if (textInput.isNotBlank()) {
-                                        viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
-                                        textInput = ""
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp
+                            ),
+                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (textInput.isEmpty()) {
+                                        Text(
+                                            text = if (isListening) {
+                                                if (spokenText.isNotBlank()) "Listening: \"$spokenText\"..." else "Listening... (speak to type)"
+                                            } else if (isProcessing) {
+                                                "Task running... (type new or stop)"
+                                            } else {
+                                                "Type message..."
+                                            },
+                                            color = Color(0x66FFFFFF),
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                },
-                                enabled = textInput.isNotBlank(),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color(0xFF7C4DFF),
-                                    contentColor = Color.White,
-                                    disabledContainerColor = Color(0x22FFFFFF),
-                                    disabledContentColor = Color(0x44FFFFFF)
-                                )
-                            ) {
-                                Icon(Icons.Default.Send, contentDescription = "Send")
+                                    innerTextField()
+                                }
                             }
-                        }
+                        )
                     }
                 }
             }

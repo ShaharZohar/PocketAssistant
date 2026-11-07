@@ -1,8 +1,11 @@
 package com.example.pocketassistant.ui
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketassistant.data.ChatMessage
+import com.example.pocketassistant.data.ChatSession
+import com.example.pocketassistant.data.ChatSessionRepository
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.OllamaService
 import com.example.pocketassistant.data.SystemProcessesResponse
@@ -13,11 +16,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+@Serializable
 enum class AssistantMode {
     OLLAMA_CHAT,
     CLAUDE_CODE
@@ -63,6 +68,7 @@ data class ServiceHealth(
     val lastCheckedTime: String = ""
 )
 
+@Serializable
 data class DisplayMessage(
     val sender: String,
     val content: String,
@@ -72,10 +78,19 @@ data class DisplayMessage(
     val activeStep: String? = null
 )
 
-class AssistantViewModel(
+class AssistantViewModel @JvmOverloads constructor(
+    application: Application,
     private val ollamaService: OllamaService = OllamaService(),
-    private val claudeService: ClaudeRelayService = ClaudeRelayService()
-) : ViewModel() {
+    private val claudeService: ClaudeRelayService = ClaudeRelayService(),
+    private val chatSessionRepository: ChatSessionRepository = ChatSessionRepository(application)
+) : AndroidViewModel(application) {
+
+    // Multi-session State
+    private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
+    val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
+
+    private val _currentSessionId = MutableStateFlow<String>("")
+    val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
 
     // Default to Emulator host (10.0.2.2) if on emulator, or Tailscale IP (100.99.93.43) if on physical device
     private val _hostIp = MutableStateFlow(
@@ -146,9 +161,134 @@ class AssistantViewModel(
     private var currentExecutionJob: Job? = null
 
     init {
+        loadInitialSessions()
         syncOllamaModels()
         checkServicesStatus()
         fetchSystemProcesses()
+    }
+
+    private fun loadInitialSessions() {
+        viewModelScope.launch {
+            val loaded = chatSessionRepository.loadSessions()
+            if (loaded.isNotEmpty()) {
+                _sessions.value = loaded
+                val mostRecent = loaded.first()
+                _currentSessionId.value = mostRecent.id
+                _messages.value = mostRecent.messages
+                chatHistory.clear()
+                chatHistory.addAll(mostRecent.chatHistory)
+                _mode.value = mostRecent.mode
+                _avatarEngineMode.value = if (mostRecent.mode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
+            } else {
+                createNewSession(title = "New Chat")
+            }
+        }
+    }
+
+    fun persistCurrentSession() {
+        val currentId = _currentSessionId.value
+        if (currentId.isBlank()) return
+        viewModelScope.launch {
+            val existingSession = _sessions.value.find { it.id == currentId }
+            val currentMessages = _messages.value
+            val currentHistory = chatHistory.toList()
+            var currentTitle = existingSession?.title ?: "New Chat"
+
+            // Auto-update title if it's still "New Chat" and we have a user prompt
+            if (currentTitle == "New Chat" && currentMessages.isNotEmpty()) {
+                val firstUserMsg = currentMessages.firstOrNull { it.sender == "You" }
+                if (firstUserMsg != null && firstUserMsg.content.isNotBlank()) {
+                    currentTitle = chatSessionRepository.generateTitleFromPrompt(firstUserMsg.content)
+                }
+            }
+
+            val updatedSession = ChatSession(
+                id = currentId,
+                title = currentTitle,
+                createdAt = existingSession?.createdAt ?: System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                mode = _mode.value,
+                messages = currentMessages,
+                chatHistory = currentHistory
+            )
+            _sessions.value = chatSessionRepository.saveOrUpdateSession(updatedSession)
+        }
+    }
+
+    fun createNewSession(title: String = "New Chat", voiceManager: VoiceManager? = null) {
+        cancelCurrentTask(voiceManager)
+        val newSession = ChatSession(
+            title = title,
+            mode = _mode.value,
+            messages = emptyList(),
+            chatHistory = emptyList()
+        )
+        _currentSessionId.value = newSession.id
+        _messages.value = emptyList()
+        chatHistory.clear()
+        _avatarLastSpoken.value = "Started a new conversation. Ready for your questions!"
+        viewModelScope.launch {
+            _sessions.value = chatSessionRepository.saveOrUpdateSession(newSession)
+        }
+    }
+
+    fun switchSession(sessionId: String, voiceManager: VoiceManager? = null) {
+        if (sessionId == _currentSessionId.value) return
+        cancelCurrentTask(voiceManager)
+        val targetSession = _sessions.value.find { it.id == sessionId } ?: return
+        _currentSessionId.value = targetSession.id
+        _messages.value = targetSession.messages
+        chatHistory.clear()
+        chatHistory.addAll(targetSession.chatHistory)
+        _mode.value = targetSession.mode
+        _avatarEngineMode.value = if (targetSession.mode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
+        _avatarLastSpoken.value = if (targetSession.messages.isNotEmpty()) {
+            "Loaded session '${targetSession.title}'"
+        } else {
+            "Ready for your questions!"
+        }
+    }
+
+    fun deleteSession(sessionId: String, voiceManager: VoiceManager? = null) {
+        val wasActive = (sessionId == _currentSessionId.value)
+        if (wasActive) {
+            cancelCurrentTask(voiceManager)
+        }
+        viewModelScope.launch {
+            val remaining = chatSessionRepository.deleteSession(sessionId)
+            _sessions.value = remaining
+            if (wasActive) {
+                if (remaining.isNotEmpty()) {
+                    val next = remaining.first()
+                    _currentSessionId.value = next.id
+                    _messages.value = next.messages
+                    chatHistory.clear()
+                    chatHistory.addAll(next.chatHistory)
+                    _mode.value = next.mode
+                    _avatarEngineMode.value = if (next.mode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
+                } else {
+                    createNewSession("New Chat")
+                }
+            }
+        }
+    }
+
+    fun renameSession(sessionId: String, newTitle: String) {
+        if (newTitle.isBlank()) return
+        viewModelScope.launch {
+            _sessions.value = chatSessionRepository.renameSession(sessionId, newTitle)
+        }
+    }
+
+    fun clearAllSessions(voiceManager: VoiceManager? = null) {
+        cancelCurrentTask(voiceManager)
+        voiceManager?.resetListeningState()
+        _lastInputSource.value = InputSource.MANUAL
+        viewModelScope.launch {
+            chatSessionRepository.clearAllSessions()
+            _sessions.value = emptyList()
+            createNewSession("New Chat")
+        }
     }
 
     fun fetchSystemProcesses() {
@@ -252,6 +392,13 @@ class AssistantViewModel(
         chatHistory.clear()
         _messages.value = emptyList()
         _avatarLastSpoken.value = "Chat session cleared. Ready for a new conversation!"
+        val currentId = _currentSessionId.value
+        if (currentId.isNotBlank()) {
+            viewModelScope.launch {
+                chatSessionRepository.clearSessionMessages(currentId)
+                _sessions.value = chatSessionRepository.loadSessions()
+            }
+        }
     }
 
     fun setMode(newMode: AssistantMode) {
@@ -355,6 +502,7 @@ class AssistantViewModel(
         val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Chat"
         _activeAgentTag.value = agentLabel
         _messages.value = _messages.value + DisplayMessage("You", prompt)
+        persistCurrentSession()
         _isProcessing.value = true
         _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Chat (${_selectedOllamaModel.value}) is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
@@ -373,6 +521,7 @@ class AssistantViewModel(
                 if (_avatarVisualState.value == AvatarVisualState.THINKING) {
                     _avatarVisualState.value = AvatarVisualState.IDLE
                 }
+                persistCurrentSession()
             }
         }
     }

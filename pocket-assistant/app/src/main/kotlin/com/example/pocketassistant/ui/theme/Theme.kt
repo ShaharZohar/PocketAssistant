@@ -42,7 +42,7 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun PocketAssistantTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     // Dynamic color is available on Android 12+
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
@@ -50,11 +50,13 @@ fun PocketAssistantTheme(
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            dynamicDarkColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+        else -> DarkColorScheme
+    }.copy(
+        background = androidx.compose.ui.graphics.Color(0xFF0F0C20),
+        surface = androidx.compose.ui.graphics.Color(0xFF0F0C20)
+    )
 
     MaterialTheme(
         colorScheme = colorScheme,
