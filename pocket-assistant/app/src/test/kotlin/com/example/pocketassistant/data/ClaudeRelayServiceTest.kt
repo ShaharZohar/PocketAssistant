@@ -195,5 +195,73 @@ class ClaudeRelayServiceTest {
         assertEquals("/Users/shahar/workspace", health.default_workspace)
         assertTrue(health.workspace_restricted)
     }
+
+    @Test
+    fun testClaudeTaskRequestWithControllerOptions() {
+        val request = ClaudeTaskRequest(
+            prompt = "Run Android unit tests",
+            workspace = "pocket-assistant",
+            model = "claude-3-7-sonnet-20250219",
+            permission_mode = "bypassPermissions",
+            dangerously_skip_permissions = true,
+            max_thinking_tokens = 8000,
+            continue_session = true,
+            resume_session_id = "sess_001",
+            append_system_prompt = "Act as Senior QA Engineer.",
+            timeout_seconds = 600
+        )
+
+        val serialized = json.encodeToString(ClaudeTaskRequest.serializer(), request)
+        val deserialized = json.decodeFromString<ClaudeTaskRequest>(serialized)
+
+        assertEquals("Run Android unit tests", deserialized.prompt)
+        assertEquals("pocket-assistant", deserialized.workspace)
+        assertEquals("claude-3-7-sonnet-20250219", deserialized.model)
+        assertEquals("bypassPermissions", deserialized.permission_mode)
+        assertTrue(deserialized.dangerously_skip_permissions)
+        assertEquals(8000, deserialized.max_thinking_tokens)
+        assertTrue(deserialized.continue_session)
+        assertEquals("sess_001", deserialized.resume_session_id)
+        assertEquals("Act as Senior QA Engineer.", deserialized.append_system_prompt)
+        assertEquals(600, deserialized.timeout_seconds)
+    }
+
+    @Test
+    fun testClaudeOptionsResponseDeserialization() {
+        val raw = """
+            {
+                "status": "ok",
+                "models": [
+                    {"id": "claude-3-7-sonnet-20250219", "short_id": "claude-3-7-sonnet", "name": "Claude 3.7 Sonnet"}
+                ],
+                "permission_modes": [
+                    {"id": "bypassPermissions", "name": "Full Autonomous"}
+                ],
+                "thinking_presets": [
+                    {"tokens": 2048, "label": "Standard (2K)"}
+                ],
+                "role_presets": [
+                    {"id": "tdd_tester", "name": "TDD & Unit Testing", "prompt": "Focus on unit tests."}
+                ],
+                "quick_actions": [
+                    {"id": "run_tests", "label": "Run Tests", "prompt": "./gradlew test"}
+                ],
+                "workspaces": [
+                    {"id": "android", "name": "pocket-assistant", "subpath": "pocket-assistant"}
+                ]
+            }
+        """.trimIndent()
+
+        val resp = json.decodeFromString<ClaudeOptionsResponse>(raw)
+        assertEquals("ok", resp.status)
+        assertEquals(1, resp.models.size)
+        assertEquals("claude-3-7-sonnet", resp.models[0].short_id)
+        assertEquals(1, resp.permission_modes.size)
+        assertEquals("bypassPermissions", resp.permission_modes[0].id)
+        assertEquals(2048, resp.thinking_presets[0].tokens)
+        assertEquals("tdd_tester", resp.role_presets[0].id)
+        assertEquals("run_tests", resp.quick_actions[0].id)
+        assertEquals("pocket-assistant", resp.workspaces[0].subpath)
+    }
 }
 

@@ -78,6 +78,7 @@ fun AvatarScreen(
     val activeAgent by viewModel.activeAgentTag.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
     val currentMode by viewModel.mode.collectAsState()
+    val claudeConfig by viewModel.claudeConfig.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
     val availableOllamaModels by viewModel.availableOllamaModels.collectAsState()
@@ -89,6 +90,7 @@ fun AvatarScreen(
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
+    var showClaudeControllerDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showChatPeek by remember { mutableStateOf(false) }
@@ -289,10 +291,17 @@ fun AvatarScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = Color(0x33FFFFFF),
+                        color = if (currentMode == AssistantMode.CLAUDE_CODE) Color(0xFF142B24) else Color(0x33FFFFFF),
                         shape = RoundedCornerShape(20.dp),
+                        border = if (currentMode == AssistantMode.CLAUDE_CODE) BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.6f)) else null,
                         tonalElevation = 2.dp,
-                        modifier = Modifier.clickable { showHealthDialog = true }
+                        modifier = Modifier.clickable {
+                            if (currentMode == AssistantMode.CLAUDE_CODE) {
+                                showClaudeControllerDialog = true
+                            } else {
+                                showHealthDialog = true
+                            }
+                        }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -308,7 +317,7 @@ fun AvatarScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isProcessing) "⚡ Executing: $activeAgent" else if (currentMode == AssistantMode.CLAUDE_CODE) "⚡ Claude Code Mode" else "💬 Chat Mode",
+                                text = if (isProcessing) "⚡ Executing: $activeAgent" else if (currentMode == AssistantMode.CLAUDE_CODE) "⚡ Claude [${claudeConfig.modelShortName} • ${claudeConfig.displayPermissionMode}]" else "💬 Chat Mode",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -565,71 +574,74 @@ fun AvatarScreen(
                 modifier = Modifier.padding(top = if (isLandscape) 2.dp else 8.dp)
             )
 
-            Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
-
             // Holographic Speech Bubble Card (Always clean, no raw errors)
             val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || activeAgent == "Claude"
             val accentColor = if (isClaudeActive) Color(0xFF00FF7F) else Color(0xFF00E5FF)
+            val showSpeechBubble = isProcessing || (spokenText.isNotBlank() && isListening) || lastSpokenText.isNotBlank()
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isLandscape) 40.dp else 60.dp, max = if (isLandscape) 90.dp else 160.dp)
-                    .padding(horizontal = if (isLandscape) 4.dp else 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = if (isProcessing) Color(0x33101820) else Color(0x22FFFFFF),
-                border = BorderStroke(
-                    width = if (isProcessing) 1.5.dp else 1.dp,
-                    color = if (isProcessing) accentColor else Color(0x33FFFFFF)
-                )
-            ) {
-                Column(
+            if (showSpeechBubble) {
+                Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
+
+                Surface(
                     modifier = Modifier
-                        .padding(if (isLandscape) 8.dp else 14.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .heightIn(min = if (isLandscape) 40.dp else 60.dp, max = if (isLandscape) 90.dp else 160.dp)
+                        .padding(horizontal = if (isLandscape) 4.dp else 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isProcessing) Color(0x33101820) else Color(0x22FFFFFF),
+                    border = BorderStroke(
+                        width = if (isProcessing) 1.5.dp else 1.dp,
+                        color = if (isProcessing) accentColor else Color(0x33FFFFFF)
+                    )
                 ) {
-                    if (spokenText.isNotBlank() && isListening) {
-                        Text(
-                            text = "\"$spokenText\"",
-                            color = Color(0xFF00E5FF),
-                            fontSize = if (isLandscape) 12.sp else 14.sp,
-                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    if (isProcessing) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = accentColor
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .padding(if (isLandscape) 8.dp else 14.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (spokenText.isNotBlank() && isListening) {
                             Text(
-                                text = thinkingStatus.ifBlank { if (isClaudeActive) "⚡ Claude is executing command..." else "Consulting AI..." },
-                                color = accentColor,
-                                fontSize = if (isLandscape) 12.sp else 13.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = "\"$spokenText\"",
+                                color = Color(0xFF00E5FF),
+                                fontSize = if (isLandscape) 12.sp else 14.sp,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        if (isProcessing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = accentColor
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = thinkingStatus.ifBlank { if (isClaudeActive) "⚡ Claude is executing command..." else "Consulting AI..." },
+                                    color = accentColor,
+                                    fontSize = if (isLandscape) 12.sp else 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    fontFamily = if (isClaudeActive) FontFamily.Monospace else FontFamily.Default
+                                )
+                            }
+                        } else if (lastSpokenText.isNotBlank()) {
+                            Text(
+                                text = lastSpokenText,
+                                color = Color.White,
+                                fontSize = if (isLandscape) 12.sp else 14.sp,
+                                lineHeight = if (isLandscape) 17.sp else 20.sp,
                                 textAlign = TextAlign.Center,
-                                fontFamily = if (isClaudeActive) FontFamily.Monospace else FontFamily.Default
+                                fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
                             )
                         }
-                    } else {
-                        Text(
-                            text = lastSpokenText,
-                            color = Color.White,
-                            fontSize = if (isLandscape) 12.sp else 14.sp,
-                            lineHeight = if (isLandscape) 17.sp else 20.sp,
-                            textAlign = TextAlign.Center,
-                            fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
-                        )
                     }
                 }
             }
@@ -774,6 +786,17 @@ fun AvatarScreen(
             hostIp = hostIp,
             onDismiss = { showHealthDialog = false },
             onRefresh = { viewModel.checkServicesStatus() }
+        )
+    }
+
+    if (showClaudeControllerDialog) {
+        ClaudeControllerDialog(
+            config = claudeConfig,
+            onUpdateConfig = { viewModel.updateClaudeConfig(it) },
+            onExecuteQuickAction = { prompt ->
+                viewModel.executeClaudeQuickAction(prompt, voiceManager)
+            },
+            onDismiss = { showClaudeControllerDialog = false }
         )
     }
 

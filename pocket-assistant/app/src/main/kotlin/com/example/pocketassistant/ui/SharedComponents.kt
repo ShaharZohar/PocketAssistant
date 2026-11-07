@@ -297,14 +297,19 @@ fun ChatPeekOverlay(
                         .fillMaxWidth()
                 ) {
                     items(messages) { msg ->
-                        MessageBubble(msg)
+                        MessageBubble(
+                            msg = msg,
+                            onCancel = if (msg.isExecuting) onCancelTask else null,
+                            onShowGraph = onShowGraph
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
-                    if (isProcessing) {
+                    val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude"
+                    if (isProcessing && !isClaudeActive) {
                         item {
                             ThinkingLoaderCard(
-                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude" || messages.lastOrNull()?.isTerminal == true,
+                                isTerminal = false,
                                 statusText = thinkingStatus.ifBlank { "Thinking..." },
                                 onCancel = onCancelTask,
                                 onShowGraph = onShowGraph

@@ -21,8 +21,101 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class ClaudeTaskRequest(
     val prompt: String,
-    val workspace: String? = null
+    val workspace: String? = null,
+    val model: String? = null,
+    val permission_mode: String? = null,
+    val dangerously_skip_permissions: Boolean = true,
+    val max_thinking_tokens: Int? = null,
+    val continue_session: Boolean = false,
+    val resume_session_id: String? = null,
+    val append_system_prompt: String? = null,
+    val timeout_seconds: Int? = null
 )
+
+@Serializable
+data class ClaudeOptionItem(
+    val id: String,
+    val short_id: String? = null,
+    val name: String,
+    val desc: String? = null
+)
+
+@Serializable
+data class ThinkingPresetItem(
+    val tokens: Int,
+    val label: String
+)
+
+@Serializable
+data class RolePresetItem(
+    val id: String,
+    val name: String,
+    val prompt: String
+)
+
+@Serializable
+data class QuickActionItem(
+    val id: String,
+    val label: String,
+    val prompt: String
+)
+
+@Serializable
+data class WorkspaceOptionItem(
+    val id: String,
+    val name: String,
+    val subpath: String = ""
+)
+
+@Serializable
+data class ClaudeOptionsResponse(
+    val status: String = "unknown",
+    val models: List<ClaudeOptionItem> = emptyList(),
+    val permission_modes: List<ClaudeOptionItem> = emptyList(),
+    val thinking_presets: List<ThinkingPresetItem> = emptyList(),
+    val role_presets: List<RolePresetItem> = emptyList(),
+    val quick_actions: List<QuickActionItem> = emptyList(),
+    val workspaces: List<WorkspaceOptionItem> = emptyList()
+)
+
+data class ClaudeControllerConfig(
+    val model: String = "claude-3-7-sonnet-20250219",
+    val modelShortName: String = "3.7 Sonnet",
+    val permissionMode: String = "bypassPermissions", // "bypassPermissions", "acceptNonDestructive", "planOnly"
+    val dangerouslySkipPermissions: Boolean = true,
+    val thinkingTokens: Int = 2048,
+    val continueSession: Boolean = false,
+    val resumeSessionId: String? = null,
+    val rolePresetId: String = "full_dev",
+    val rolePresetName: String = "Full Stack Dev",
+    val customSystemPrompt: String = "",
+    val targetWorkspaceSubpath: String = ""
+) {
+    val displayPermissionMode: String
+        get() = when (permissionMode) {
+            "bypassPermissions" -> "Autonomous"
+            "acceptNonDestructive" -> "Safe Read"
+            "planOnly" -> "Plan Only"
+            else -> permissionMode
+        }
+
+    val displayThinking: String
+        get() = when (thinkingTokens) {
+            0 -> "Off"
+            2048 -> "2K"
+            8000 -> "8K"
+            16000 -> "16K"
+            32000 -> "32K"
+            else -> "${thinkingTokens / 1024}K"
+        }
+
+    val displayScope: String
+        get() = when (targetWorkspaceSubpath) {
+            "pocket-assistant" -> "pocket-assistant"
+            "scripts" -> "scripts"
+            else -> "hybrid-workspace"
+        }
+}
 
 @Serializable
 data class ClaudeHealthResponse(
@@ -164,16 +257,46 @@ class ClaudeRelayService {
     }
 
     /**
+     * Fetches available CLI options and presets for Claude Code controller.
+     */
+    suspend fun fetchClaudeOptions(hostIp: String, port: Int = 8765): Result<ClaudeOptionsResponse> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/claude/options"
+            val response: String = client.get(url).body()
+            jsonParser.decodeFromString<ClaudeOptionsResponse>(response)
+        }
+    }
+
+    /**
      * Executes an agentic coding task on the Mac host via Claude Code and streams terminal output in real-time.
      */
     fun streamClaudeTask(
         hostIp: String,
         port: Int = 8765,
         prompt: String,
-        workspace: String? = null
+        workspace: String? = null,
+        model: String? = null,
+        permissionMode: String? = null,
+        dangerouslySkipPermissions: Boolean = true,
+        maxThinkingTokens: Int? = null,
+        continueSession: Boolean = false,
+        resumeSessionId: String? = null,
+        appendSystemPrompt: String? = null,
+        timeoutSeconds: Int? = null
     ): Flow<ClaudeEventChunk> = flow {
         val url = "http://$hostIp:$port/api/claude"
-        val request = ClaudeTaskRequest(prompt = prompt, workspace = workspace)
+        val request = ClaudeTaskRequest(
+            prompt = prompt,
+            workspace = workspace,
+            model = model,
+            permission_mode = permissionMode,
+            dangerously_skip_permissions = dangerouslySkipPermissions,
+            max_thinking_tokens = maxThinkingTokens,
+            continue_session = continueSession,
+            resume_session_id = resumeSessionId,
+            append_system_prompt = appendSystemPrompt,
+            timeout_seconds = timeoutSeconds
+        )
 
         client.preparePost(url) {
             contentType(ContentType.Application.Json)

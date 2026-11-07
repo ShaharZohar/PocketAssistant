@@ -93,4 +93,36 @@ class AssistantViewModelTest {
         assertTrue(modes.contains(AssistantMode.OLLAMA_CHAT))
         assertTrue(modes.contains(AssistantMode.CLAUDE_CODE))
     }
+
+    @Test
+    fun testClaudeControllerConfigDefaultsAndDisplayProperties() {
+        val defaultConfig = com.example.pocketassistant.data.ClaudeControllerConfig()
+        assertEquals("claude-3-7-sonnet-20250219", defaultConfig.model)
+        assertEquals("3.7 Sonnet", defaultConfig.modelShortName)
+        assertEquals("bypassPermissions", defaultConfig.permissionMode)
+        assertTrue(defaultConfig.dangerouslySkipPermissions)
+        assertEquals(2048, defaultConfig.thinkingTokens)
+        assertFalse(defaultConfig.continueSession)
+        assertEquals("Autonomous", defaultConfig.displayPermissionMode)
+        assertEquals("2K", defaultConfig.displayThinking)
+        assertEquals("hybrid-workspace", defaultConfig.displayScope)
+
+        val planConfig = defaultConfig.copy(
+            permissionMode = "planOnly",
+            thinkingTokens = 8000,
+            targetWorkspaceSubpath = "pocket-assistant"
+        )
+        assertEquals("Plan Only", planConfig.displayPermissionMode)
+        assertEquals("8K", planConfig.displayThinking)
+        assertEquals("pocket-assistant", planConfig.displayScope)
+
+        val safeConfig = defaultConfig.copy(
+            permissionMode = "acceptNonDestructive",
+            thinkingTokens = 0,
+            targetWorkspaceSubpath = "scripts"
+        )
+        assertEquals("Safe Read", safeConfig.displayPermissionMode)
+        assertEquals("Off", safeConfig.displayThinking)
+        assertEquals("scripts", safeConfig.displayScope)
+    }
 }

@@ -114,13 +114,13 @@ class MainActivity : ComponentActivity() {
                                         icon = {
                                             Icon(
                                                 Icons.Default.ChatBubble,
-                                                contentDescription = "Studio Feed",
+                                                contentDescription = "Chat",
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         label = {
                                             Text(
-                                                "Studio Feed",
+                                                "Chat",
                                                 fontSize = 11.sp,
                                                 fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
                                             )

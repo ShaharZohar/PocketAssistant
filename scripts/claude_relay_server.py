@@ -337,6 +337,122 @@ def get_system_process_info():
     }
 
 
+def get_claude_controller_options():
+    """Returns available options for the Claude Code CLI remote controller."""
+    return {
+        "status": "ok",
+        "models": [
+            {"id": "claude-3-7-sonnet-20250219", "short_id": "claude-3-7-sonnet", "name": "Claude 3.7 Sonnet (Hybrid/Local)", "desc": "Flagship hybrid reasoning model"},
+            {"id": "claude-3-5-sonnet-20241022", "short_id": "claude-3-5-sonnet", "name": "Claude 3.5 Sonnet", "desc": "High speed & coding precision"},
+            {"id": "claude-3-5-haiku-20241022", "short_id": "claude-3-5-haiku", "name": "Claude 3.5 Haiku", "desc": "Ultra-fast lightweight execution"},
+            {"id": "qwen2.5:7b", "short_id": "qwen2.5:7b", "name": "Local Qwen 2.5 7B", "desc": "Zero-cost 100% offline local model"},
+            {"id": "gemma4:31b", "short_id": "gemma4:31b", "name": "Local Gemma 4 31B", "desc": "Heavy reasoning private local model"}
+        ],
+        "permission_modes": [
+            {"id": "bypassPermissions", "name": "Full Autonomous", "desc": "Auto-approve all tool actions (Out-of-Office recommended)"},
+            {"id": "acceptNonDestructive", "name": "Safe Read-Only", "desc": "Auto-approve safe queries; hold on file edits"},
+            {"id": "planOnly", "name": "Plan Only", "desc": "Draft architecture plan without editing files"}
+        ],
+        "thinking_presets": [
+            {"tokens": 0, "label": "Off (Fastest)"},
+            {"tokens": 2048, "label": "Standard (2K)"},
+            {"tokens": 8000, "label": "Deep Reasoning (8K)"},
+            {"tokens": 16000, "label": "Ultra (16K)"},
+            {"tokens": 32000, "label": "Maximum (32K)"}
+        ],
+        "role_presets": [
+            {"id": "full_dev", "name": "Full Stack Developer", "prompt": "Implement features, author code, write tests, and document changes cleanly."},
+            {"id": "tdd_tester", "name": "TDD & Unit Testing", "prompt": "Focus strictly on writing comprehensive unit tests and verifying them with gradle/pytest."},
+            {"id": "code_reviewer", "name": "Code Review & Audit", "prompt": "Act as Senior Staff Architect. Critically review code for bugs, edge cases, type safety, and security vulnerabilities."},
+            {"id": "bug_fixer", "name": "Bug Fixer & Debugger", "prompt": "Analyze error traces, diagnose root causes, and apply minimal, clean fixes."},
+            {"id": "architect", "name": "System Architect", "prompt": "Design high-level architecture, flow diagrams, and update MASTER_PLAN.md."}
+        ],
+        "quick_actions": [
+            {"id": "run_tests", "label": "🧪 Run Unit Tests", "prompt": "cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon"},
+            {"id": "build_apk", "label": "🔨 Build Debug APK", "prompt": "cd pocket-assistant && ./gradlew assembleDebug --no-daemon"},
+            {"id": "git_diff", "label": "🔍 Git Status & Diff", "prompt": "git status -s && git diff --stat"},
+            {"id": "env_check", "label": "📋 Check Environment", "prompt": "bash scripts/check-environment.sh"},
+            {"id": "continue_task", "label": "🔄 Continue Task", "prompt": "Continue the previous task and complete the next pending step."}
+        ],
+        "workspaces": [
+            {"id": "root", "name": "hybrid-workspace (Root)", "subpath": ""},
+            {"id": "android", "name": "pocket-assistant (Android)", "subpath": "pocket-assistant"},
+            {"id": "scripts", "name": "scripts (Backend & Tools)", "subpath": "scripts"}
+        ]
+    }
+
+
+def build_claude_command(prompt, data=None, workspace=None):
+    """Builds the full Claude CLI command arguments list from controller options."""
+    data = data or {}
+    home_dir = os.path.expanduser("~")
+    user_local_bin = os.path.join(home_dir, ".local", "bin")
+    claude_bin = shutil.which('claude') or os.path.join(user_local_bin, 'claude')
+
+    ws = workspace or ALLOWED_WORKSPACE
+
+    # Base sandbox system prompt
+    system_scope_rule = (
+        f"You are the Claude Code agent operating in Zull Assistant. "
+        f"You have full permission to create, open, read, edit, delete, and organize folders and files ONLY within '{ALLOWED_WORKSPACE}'. "
+        f"Any attempt to access or modify paths outside '{ALLOWED_WORKSPACE}' is strictly disallowed."
+    )
+    append_prompt = data.get('append_system_prompt')
+    if append_prompt:
+        system_scope_rule = f"{system_scope_rule}\n\n[Active Controller Role / Instruction]: {append_prompt.strip()}"
+
+    cmd = [claude_bin, '-p', prompt]
+
+    # Model option
+    model = data.get('model')
+    if model:
+        cmd.extend(['--model', str(model)])
+
+    # Permission mode & Dangerously Skip Permissions
+    perm_mode = data.get('permission_mode', 'bypassPermissions')
+    if perm_mode:
+        cmd.extend(['--permission-mode', perm_mode])
+
+    skip_perms = data.get('dangerously_skip_permissions', True)
+    if perm_mode == 'bypassPermissions' or skip_perms:
+        cmd.append('--dangerously-skip-permissions')
+
+    # Thinking tokens option (0 = turn off, 2048, 8000, 16000, etc.)
+    max_thinking = data.get('max_thinking_tokens')
+    if max_thinking is not None:
+        try:
+            tokens_val = int(max_thinking)
+            if tokens_val >= 0:
+                cmd.extend(['--max-thinking-tokens', str(tokens_val)])
+        except (ValueError, TypeError):
+            pass
+
+    # Continue session flag (-c / --continue)
+    if data.get('continue_session'):
+        cmd.append('-c')
+
+    # Resume specific session ID
+    resume_id = data.get('resume_session_id')
+    if resume_id:
+        cmd.extend(['--resume', str(resume_id)])
+
+    # Output formatting and verbosity
+    cmd.extend([
+        '--output-format', 'stream-json',
+        '--include-partial-messages',
+        '--forward-subagent-text',
+        '--verbose'
+    ])
+
+    # Add directory context
+    cmd.extend(['--add-dir', ALLOWED_WORKSPACE])
+
+    # Append combined system prompt
+    cmd.extend(['--append-system-prompt', system_scope_rule])
+
+    return cmd
+
+
 class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -388,6 +504,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 'workspace_restricted': True
             }
             body = json.dumps(response).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path in ('/api/claude/options', '/api/claude/config'):
+            info = get_claude_controller_options()
+            body = json.dumps(info).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
@@ -967,8 +1092,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             # STRICT SANDBOX ENFORCEMENT: Force workspace to be inside ALLOWED_WORKSPACE
             requested_ws = data.get('workspace')
             if requested_ws:
-                abs_ws = os.path.abspath(requested_ws)
-                if abs_ws.startswith(ALLOWED_WORKSPACE):
+                abs_ws = os.path.abspath(os.path.join(ALLOWED_WORKSPACE, requested_ws) if not os.path.isabs(requested_ws) else requested_ws)
+                if abs_ws.startswith(ALLOWED_WORKSPACE) and os.path.isdir(abs_ws):
                     workspace = abs_ws
                 else:
                     workspace = ALLOWED_WORKSPACE
@@ -978,27 +1103,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             # Determine command and setup local Ollama environment for Claude Code
             home_dir = os.path.expanduser("~")
             user_local_bin = os.path.join(home_dir, ".local", "bin")
-            claude_bin = shutil.which('claude') or os.path.join(user_local_bin, 'claude')
 
-            # System prompt enforcing strict sandbox inside hybrid-workspace only
-            system_scope_rule = (
-                f"You are the Claude Code agent operating in Zull Assistant. "
-                f"You have full permission to create, open, read, edit, delete, and organize folders and files ONLY within '{ALLOWED_WORKSPACE}'. "
-                f"Any attempt to access or modify paths outside '{ALLOWED_WORKSPACE}' is strictly disallowed."
-            )
-
-            cmd = [
-                claude_bin,
-                '-p', prompt,
-                '--permission-mode', 'bypassPermissions',
-                '--dangerously-skip-permissions',
-                '--output-format', 'stream-json',
-                '--include-partial-messages',
-                '--forward-subagent-text',
-                '--verbose',
-                '--add-dir', ALLOWED_WORKSPACE,
-                '--append-system-prompt', system_scope_rule
-            ]
+            cmd = build_claude_command(prompt, data=data, workspace=workspace)
 
             env = os.environ.copy()
             # Point Claude's Anthropic base URL to this relay server (:8765) to intercept /api/hello & strip thinking
@@ -1048,12 +1154,16 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     return False
 
             try:
-                # Send start event
+                # Send start event with full CLI controller options
                 start_evt = json.dumps({
                     'type': 'start',
-                    'command': ' '.join(cmd[:4]),
+                    'command': ' '.join(cmd[:6]),
                     'workspace': workspace,
-                    'sandbox': 'hybrid-workspace only'
+                    'sandbox': 'hybrid-workspace only',
+                    'model': data.get('model', 'default'),
+                    'permission_mode': data.get('permission_mode', 'bypassPermissions'),
+                    'thinking_tokens': data.get('max_thinking_tokens'),
+                    'continue_session': bool(data.get('continue_session'))
                 })
                 if not send_sse(start_evt):
                     return
@@ -1095,8 +1205,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
                 hb_thread.start()
 
-                # Anti-Hang Watchdog Thread (300s timeout)
-                WATCHDOG_TIMEOUT_SECS = 300
+                # Anti-Hang Watchdog Thread (customizable timeout: 30s to 1800s, default 300s)
+                raw_timeout = data.get('timeout_seconds', 300)
+                try:
+                    WATCHDOG_TIMEOUT_SECS = max(30, min(int(raw_timeout), 1800))
+                except Exception:
+                    WATCHDOG_TIMEOUT_SECS = 300
                 def watchdog_loop():
                     start_t = time.time()
                     while not client_disconnected.is_set() and process.poll() is None:

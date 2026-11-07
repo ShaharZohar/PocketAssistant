@@ -11,17 +11,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -57,6 +58,7 @@ fun AssistantScreen(
     val thinkingStatus by viewModel.thinkingStatus.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
     val currentMode by viewModel.mode.collectAsState()
+    val claudeConfig by viewModel.claudeConfig.collectAsState()
     val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
     val availableOllamaModels by viewModel.availableOllamaModels.collectAsState()
     val isSyncingModels by viewModel.isSyncingModels.collectAsState()
@@ -74,8 +76,8 @@ fun AssistantScreen(
     var textInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
-    var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showProcessGraphDialog by remember { mutableStateOf(false) }
+    var showClaudeControllerDialog by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
@@ -89,7 +91,7 @@ fun AssistantScreen(
         }
     }
 
-    // In Studio Feed: after voice recognition ended, put text into the message field and wait for user to send.
+    // In Chat: after voice recognition ended, put text into the message field and wait for user to send.
     // Do NOT auto-submit.
     DisposableEffect(voiceManager) {
         voiceManager.onSpeechFinishedListener = { prompt ->
@@ -124,27 +126,33 @@ fun AssistantScreen(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // TOP BAR: Title & Actions
+            // App Title above buttons
+            Text(
+                "Zull Assistant",
+                fontSize = if (isLandscape) 15.sp else 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = if (isLandscape) 1.dp else 2.dp)
+            )
+
+            // TOP BAR: State on left & Action buttons on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = if (isLandscape) 2.dp else 4.dp),
+                    .padding(vertical = if (isLandscape) 1.dp else 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Zull Assistant",
-                        fontSize = if (isLandscape) 15.sp else 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF)
-                    )
-                }
+                Text(
+                    text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
+                )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Live Agent Process Map Button
@@ -168,15 +176,6 @@ fun AssistantScreen(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Services Status",
                             tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
-                        )
-                    }
-
-                    // Clear Chat Button
-                    IconButton(onClick = { showClearConfirmDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Clear Chat",
-                            tint = Color(0xCCFFFFFF)
                         )
                     }
 
@@ -217,13 +216,24 @@ fun AssistantScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 EngineSelectorTabs(
                     currentMode = currentMode,
                     onSelectMode = { viewModel.setMode(it) }
+                )
+            }
+
+            // Claude Code CLI Remote Controller Deck (when in Claude Code mode)
+            if (currentMode == AssistantMode.CLAUDE_CODE) {
+                ClaudeControllerBar(
+                    config = claudeConfig,
+                    onOpenController = { showClaudeControllerDialog = true },
+                    onExecuteQuickAction = { prompt ->
+                        viewModel.executeClaudeQuickAction(prompt, voiceManager)
+                    }
                 )
             }
 
@@ -237,16 +247,24 @@ fun AssistantScreen(
                     reverseLayout = false
                 ) {
                     items(messages) { msg ->
-                        MessageBubble(msg)
+                        MessageBubble(
+                            msg = msg,
+                            onCancel = if (msg.isExecuting) { { viewModel.cancelCurrentTask(voiceManager) } } else null,
+                            onShowGraph = {
+                                viewModel.fetchSystemProcesses()
+                                showProcessGraphDialog = true
+                            }
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
 
-                    // Animated Loader / Thinking Indicator inside chat feed
-                    if (isProcessing) {
+                    // Only show separate ThinkingLoaderCard for Chat mode (Ollama), NEVER for Claude requests
+                    val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude"
+                    if (isProcessing && !isClaudeActive) {
                         item {
                             ThinkingLoaderCard(
-                                isTerminal = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude" || messages.lastOrNull()?.isTerminal == true,
-                                statusText = thinkingStatus.ifBlank { "⚡ Claude is executing command..." },
+                                isTerminal = false,
+                                statusText = thinkingStatus.ifBlank { "🧠 Chat is thinking..." },
                                 onCancel = { viewModel.cancelCurrentTask(voiceManager) },
                                 onShowGraph = {
                                     viewModel.fetchSystemProcesses()
@@ -493,27 +511,139 @@ fun AssistantScreen(
         )
     }
 
-    if (showClearConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmDialog = false },
-            title = { Text("Clear Chat Conversation?", fontWeight = FontWeight.Bold) },
-            text = { Text("This will erase all chat messages and reset the context session for a fresh start.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.clearChat(voiceManager)
-                        showClearConfirmDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
-                ) {
-                    Text("Clear Chat")
-                }
+    if (showClaudeControllerDialog) {
+        ClaudeControllerDialog(
+            config = claudeConfig,
+            onUpdateConfig = { viewModel.updateClaudeConfig(it) },
+            onExecuteQuickAction = { prompt ->
+                viewModel.executeClaudeQuickAction(prompt, voiceManager)
             },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirmDialog = false }) {
-                    Text("Cancel")
+            onDismiss = { showClaudeControllerDialog = false }
+        )
+    }
+}
+
+/**
+ * Compact Claude Code CLI Remote Controller Toolbar for out-of-office mobile execution.
+ */
+@Composable
+fun ClaudeControllerBar(
+    config: com.example.pocketassistant.data.ClaudeControllerConfig,
+    onOpenController: () -> Unit,
+    onExecuteQuickAction: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Main controller trigger capsule
+        Surface(
+            color = Color(0xFF142B24),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.5f)),
+            modifier = Modifier.clickable { onOpenController() }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Terminal,
+                    contentDescription = "Claude CLI Controller",
+                    tint = Color(0xFF00FF7F),
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "CLI: ",
+                    fontSize = 11.sp,
+                    color = Color(0xAAFFFFFF)
+                )
+                Text(
+                    text = config.modelShortName,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF00FF7F)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    color = Color(0x3300FF7F),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = config.displayPermissionMode,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00FF7F),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
                 }
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    color = Color(0x22FFFFFF),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = "Think: ${config.displayThinking}",
+                        fontSize = 9.5.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("⚙️", fontSize = 10.sp)
             }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Horizontal Quick Action Chips Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuickActionPill("🧪 Tests") {
+                onExecuteQuickAction("cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon")
+            }
+            QuickActionPill("🔨 Build APK") {
+                onExecuteQuickAction("cd pocket-assistant && ./gradlew assembleDebug --no-daemon")
+            }
+            QuickActionPill("🔍 Git Diff") {
+                onExecuteQuickAction("git status -s && git diff --stat")
+            }
+            QuickActionPill("📋 Env Check") {
+                onExecuteQuickAction("bash scripts/check-environment.sh")
+            }
+            QuickActionPill("🔄 Continue") {
+                onExecuteQuickAction("Continue the previous task.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionPill(
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = Color(0x1A00FF7F),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.8.dp, Color(0x4400FF7F)),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF00FF7F),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }
@@ -522,7 +652,11 @@ fun AssistantScreen(
  * Visual differentiation between Ollama, Claude, and User.
  */
 @Composable
-fun MessageBubble(msg: DisplayMessage) {
+fun MessageBubble(
+    msg: DisplayMessage,
+    onCancel: (() -> Unit)? = null,
+    onShowGraph: (() -> Unit)? = null
+) {
     val isUser = msg.sender == "You"
     val isClaude = msg.sender == "Claude"
 
@@ -736,32 +870,127 @@ fun MessageBubble(msg: DisplayMessage) {
                             lineHeight = 21.sp,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
+                    } else if (isExecuting && msg.thinkingText.isNullOrBlank()) {
+                        Text(
+                            text = "⚡ Initializing and executing command...",
+                            color = Color(0x9900FF7F),
+                            fontSize = 13.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
                     }
 
-                    // Bottom status bar if executing
+                    // Bottom unified action & status bar for Claude request (Flow and Stop buttons right here!)
                     if (isExecuting) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color(0xFF0A1412))
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                strokeWidth = 2.dp,
-                                color = Color(0xFF00FF7F)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = msg.activeStep?.ifBlank { "⚡ Claude is executing..." } ?: "⚡ Claude is executing...",
-                                color = Color(0xFF00FF7F),
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            // Left: spinner + active step text
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                                    .then(if (onShowGraph != null) Modifier.clickable { onShowGraph() } else Modifier)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF00FF7F)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = msg.activeStep?.ifBlank { "⚡ Claude is executing..." } ?: "⚡ Claude is executing...",
+                                    color = Color(0xFF00FF7F),
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            // Right: Flow and Stop action buttons
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (onShowGraph != null) {
+                                    Surface(
+                                        color = Color(0x3300E5FF),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.7f)),
+                                        modifier = Modifier.clickable { onShowGraph() }
+                                    ) {
+                                        Text(
+                                            "⚡ Flow",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF00E5FF),
+                                            lineHeight = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                if (onCancel != null) {
+                                    Surface(
+                                        color = Color(0x28D32F2F),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.7f)),
+                                        modifier = Modifier.clickable { onCancel() }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Stop,
+                                                contentDescription = "Stop",
+                                                tint = Color(0xFFFF5252),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                "Stop",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFFF5252),
+                                                lineHeight = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (onShowGraph != null) {
+                        // After execution completes: a discreet Flow inspect pill
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF0A1412))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Surface(
+                                color = Color(0x2200E5FF),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.8.dp, Color(0x6600E5FF)),
+                                modifier = Modifier.clickable { onShowGraph() }
+                            ) {
+                                Text(
+                                    "⚡ View Flow",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF00E5FF),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }

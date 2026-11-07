@@ -98,5 +98,65 @@ class TestClaudeRelayServer(unittest.TestCase):
         self.assertTrue(claude_relay_server.is_asking_for_source("תן לי קישור"))
         self.assertFalse(claude_relay_server.is_asking_for_source("מה השעה עכשיו?"))
 
+    def test_get_claude_controller_options(self):
+        options = claude_relay_server.get_claude_controller_options()
+        self.assertEqual(options["status"], "ok")
+        self.assertIn("models", options)
+        self.assertIn("permission_modes", options)
+        self.assertIn("thinking_presets", options)
+        self.assertIn("role_presets", options)
+        self.assertIn("quick_actions", options)
+        self.assertIn("workspaces", options)
+
+        model_ids = [m["short_id"] for m in options["models"]]
+        self.assertIn("claude-3-7-sonnet", model_ids)
+        self.assertIn("claude-3-5-sonnet", model_ids)
+        self.assertIn("qwen2.5:7b", model_ids)
+
+        perm_ids = [p["id"] for p in options["permission_modes"]]
+        self.assertIn("bypassPermissions", perm_ids)
+        self.assertIn("acceptNonDestructive", perm_ids)
+        self.assertIn("planOnly", perm_ids)
+
+    def test_build_claude_command_default(self):
+        cmd = claude_relay_server.build_claude_command("Run tests")
+        self.assertIn("-p", cmd)
+        self.assertIn("Run tests", cmd)
+        self.assertIn("--permission-mode", cmd)
+        self.assertIn("bypassPermissions", cmd)
+        self.assertIn("--dangerously-skip-permissions", cmd)
+        self.assertIn("--output-format", cmd)
+        self.assertIn("stream-json", cmd)
+        self.assertIn("--append-system-prompt", cmd)
+
+    def test_build_claude_command_full_options(self):
+        data = {
+            "model": "claude-3-7-sonnet",
+            "permission_mode": "planOnly",
+            "dangerously_skip_permissions": False,
+            "max_thinking_tokens": 8000,
+            "continue_session": True,
+            "resume_session_id": "sess_12345",
+            "append_system_prompt": "Focus on Kotlin Compose tests."
+        }
+        cmd = claude_relay_server.build_claude_command("Analyze architecture", data=data)
+        self.assertIn("-p", cmd)
+        self.assertIn("Analyze architecture", cmd)
+        self.assertIn("--model", cmd)
+        self.assertIn("claude-3-7-sonnet", cmd)
+        self.assertIn("--permission-mode", cmd)
+        self.assertIn("planOnly", cmd)
+        self.assertNotIn("--dangerously-skip-permissions", cmd)
+        self.assertIn("--max-thinking-tokens", cmd)
+        self.assertIn("8000", cmd)
+        self.assertIn("-c", cmd)
+        self.assertIn("--resume", cmd)
+        self.assertIn("sess_12345", cmd)
+
+        # Ensure append system prompt is embedded in system prompt rule
+        sys_prompt_idx = cmd.index("--append-system-prompt") + 1
+        self.assertIn("Focus on Kotlin Compose tests.", cmd[sys_prompt_idx])
+        self.assertIn("hybrid-workspace", cmd[sys_prompt_idx])
+
 if __name__ == '__main__':
     unittest.main()

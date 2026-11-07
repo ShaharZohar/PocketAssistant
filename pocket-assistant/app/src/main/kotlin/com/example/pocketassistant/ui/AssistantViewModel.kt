@@ -1,11 +1,13 @@
 package com.example.pocketassistant.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketassistant.data.ChatMessage
 import com.example.pocketassistant.data.ChatSession
 import com.example.pocketassistant.data.ChatSessionRepository
+import com.example.pocketassistant.data.ClaudeControllerConfig
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.OllamaService
 import com.example.pocketassistant.data.SystemProcessesResponse
@@ -125,6 +127,96 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _isSyncingModels = MutableStateFlow(false)
     val isSyncingModels: StateFlow<Boolean> = _isSyncingModels.asStateFlow()
 
+    // Claude Code CLI Remote Controller State
+    private val claudePrefs = application.getSharedPreferences("claude_controller_prefs", Context.MODE_PRIVATE)
+    private val _claudeConfig = MutableStateFlow(loadPersistedClaudeConfig())
+    val claudeConfig: StateFlow<ClaudeControllerConfig> = _claudeConfig.asStateFlow()
+
+    private fun loadPersistedClaudeConfig(): ClaudeControllerConfig {
+        return ClaudeControllerConfig(
+            model = claudePrefs.getString("claude_model", "claude-3-7-sonnet-20250219") ?: "claude-3-7-sonnet-20250219",
+            modelShortName = claudePrefs.getString("claude_model_short", "3.7 Sonnet") ?: "3.7 Sonnet",
+            permissionMode = claudePrefs.getString("claude_perm_mode", "bypassPermissions") ?: "bypassPermissions",
+            dangerouslySkipPermissions = claudePrefs.getBoolean("claude_skip_perms", true),
+            thinkingTokens = claudePrefs.getInt("claude_thinking_tokens", 2048),
+            continueSession = claudePrefs.getBoolean("claude_continue_session", false),
+            resumeSessionId = claudePrefs.getString("claude_resume_session_id", null),
+            rolePresetId = claudePrefs.getString("claude_role_preset_id", "full_dev") ?: "full_dev",
+            rolePresetName = claudePrefs.getString("claude_role_preset_name", "Full Stack Dev") ?: "Full Stack Dev",
+            customSystemPrompt = claudePrefs.getString("claude_custom_prompt", "") ?: "",
+            targetWorkspaceSubpath = claudePrefs.getString("claude_target_workspace", "") ?: ""
+        )
+    }
+
+    private fun persistClaudeConfig(cfg: ClaudeControllerConfig) {
+        claudePrefs.edit()
+            .putString("claude_model", cfg.model)
+            .putString("claude_model_short", cfg.modelShortName)
+            .putString("claude_perm_mode", cfg.permissionMode)
+            .putBoolean("claude_skip_perms", cfg.dangerouslySkipPermissions)
+            .putInt("claude_thinking_tokens", cfg.thinkingTokens)
+            .putBoolean("claude_continue_session", cfg.continueSession)
+            .putString("claude_resume_session_id", cfg.resumeSessionId)
+            .putString("claude_role_preset_id", cfg.rolePresetId)
+            .putString("claude_role_preset_name", cfg.rolePresetName)
+            .putString("claude_custom_prompt", cfg.customSystemPrompt)
+            .putString("claude_target_workspace", cfg.targetWorkspaceSubpath)
+            .apply()
+    }
+
+    fun updateClaudeConfig(newConfig: ClaudeControllerConfig) {
+        _claudeConfig.value = newConfig
+        persistClaudeConfig(newConfig)
+    }
+
+    fun setClaudeModel(modelId: String, shortName: String) {
+        updateClaudeConfig(_claudeConfig.value.copy(model = modelId, modelShortName = shortName))
+    }
+
+    fun setClaudePermissionMode(mode: String) {
+        updateClaudeConfig(_claudeConfig.value.copy(
+            permissionMode = mode,
+            dangerouslySkipPermissions = (mode == "bypassPermissions")
+        ))
+    }
+
+    fun setClaudeThinkingTokens(tokens: Int) {
+        updateClaudeConfig(_claudeConfig.value.copy(thinkingTokens = tokens))
+    }
+
+    fun setClaudeContinueSession(continueSession: Boolean) {
+        updateClaudeConfig(_claudeConfig.value.copy(continueSession = continueSession))
+    }
+
+    fun setClaudeRolePreset(roleId: String, roleName: String) {
+        updateClaudeConfig(_claudeConfig.value.copy(rolePresetId = roleId, rolePresetName = roleName))
+    }
+
+    fun setClaudeTargetWorkspace(subpath: String) {
+        updateClaudeConfig(_claudeConfig.value.copy(targetWorkspaceSubpath = subpath))
+    }
+
+    fun setClaudeCustomPrompt(prompt: String) {
+        updateClaudeConfig(_claudeConfig.value.copy(customSystemPrompt = prompt))
+    }
+
+    fun executeClaudeQuickAction(prompt: String, voiceManager: VoiceManager? = null) {
+        setMode(AssistantMode.CLAUDE_CODE)
+        submitPrompt(prompt, voiceManager = voiceManager, isAvatarMode = false, isVoiceInput = false)
+    }
+
+    private fun getRolePresetPrompt(presetId: String, customPrompt: String): String {
+        return when (presetId) {
+            "full_dev" -> "Implement features, author clean code, write tests, and document changes cleanly."
+            "tdd_tester" -> "Focus strictly on writing comprehensive unit tests and verifying them with gradle/pytest."
+            "code_reviewer" -> "Act as Senior Staff Architect. Critically review code for bugs, edge cases, type safety, and security vulnerabilities."
+            "bug_fixer" -> "Analyze error traces, diagnose root causes, and apply minimal, clean fixes."
+            "architect" -> "Design high-level architecture, flow diagrams, and update MASTER_PLAN.md."
+            "custom" -> customPrompt
+            else -> ""
+        }
+    }
+
     // Service Health State
     private val _serviceHealth = MutableStateFlow(ServiceHealth())
     val serviceHealth: StateFlow<ServiceHealth> = _serviceHealth.asStateFlow()
@@ -136,7 +228,7 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _avatarEmotion = MutableStateFlow(AvatarEmotion.NEUTRAL)
     val avatarEmotion: StateFlow<AvatarEmotion> = _avatarEmotion.asStateFlow()
 
-    private val _avatarLastSpoken = MutableStateFlow("Hello! Tap the orb or speak to ask anything or give me a coding task.")
+    private val _avatarLastSpoken = MutableStateFlow("")
     val avatarLastSpoken: StateFlow<String> = _avatarLastSpoken.asStateFlow()
 
     private val _activeAgentTag = MutableStateFlow("Chat")
@@ -227,7 +319,7 @@ class AssistantViewModel @JvmOverloads constructor(
         _currentSessionId.value = newSession.id
         _messages.value = emptyList()
         chatHistory.clear()
-        _avatarLastSpoken.value = "Started a new conversation. Ready for your questions!"
+        _avatarLastSpoken.value = ""
         viewModelScope.launch {
             _sessions.value = chatSessionRepository.saveOrUpdateSession(newSession)
         }
@@ -603,6 +695,11 @@ class AssistantViewModel @JvmOverloads constructor(
     }
 
     private suspend fun executeClaudeTask(prompt: String, voiceManager: VoiceManager? = null) {
+        val config = _claudeConfig.value
+        val appendPrompt = getRolePresetPrompt(config.rolePresetId, config.customSystemPrompt)
+        val targetWs = config.targetWorkspaceSubpath.ifBlank { null }
+        val modelTag = "claude: ${config.modelShortName}"
+
         var claudeOutput = ""
         var accumulatedThinking = ""
         var taskCompletedOrFailed = false
@@ -612,20 +709,29 @@ class AssistantViewModel @JvmOverloads constructor(
             content = "",
             isTerminal = false,
             isExecuting = true,
-            activeStep = "⚡ Initializing Claude Agent...",
+            activeStep = "⚡ Initializing Claude [${config.modelShortName} • ${config.displayPermissionMode}]...",
             thinkingText = null,
-            modelName = "claude-code"
+            modelName = modelTag
         )
         fetchSystemProcesses()
 
         try {
             claudeService.streamClaudeTask(
                 hostIp = _hostIp.value,
-                prompt = prompt
+                prompt = prompt,
+                workspace = targetWs,
+                model = config.model,
+                permissionMode = config.permissionMode,
+                dangerouslySkipPermissions = config.dangerouslySkipPermissions,
+                maxThinkingTokens = config.thinkingTokens,
+                continueSession = config.continueSession,
+                resumeSessionId = config.resumeSessionId,
+                appendSystemPrompt = appendPrompt.ifBlank { null },
+                timeoutSeconds = 600
             ).collect { event ->
                 when (event.type) {
                     "start" -> {
-                        _thinkingStatus.value = "⚡ Initializing Claude Agent..."
+                        _thinkingStatus.value = "⚡ Initializing Claude [${config.modelShortName}]..."
                     }
                     "thinking" -> {
                         val piece = event.thinking ?: event.text ?: ""
@@ -703,7 +809,7 @@ class AssistantViewModel @JvmOverloads constructor(
                         isExecuting = isStillExecuting,
                         activeStep = if (isStillExecuting) _thinkingStatus.value else null,
                         thinkingText = accumulatedThinking.ifBlank { null },
-                        modelName = "claude-code"
+                        modelName = modelTag
                     )
                     _messages.value = updatedList
                 }
@@ -725,7 +831,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     isExecuting = false,
                     activeStep = null,
                     thinkingText = accumulatedThinking.ifBlank { null },
-                    modelName = "claude-code"
+                    modelName = modelTag
                 )
                 _messages.value = updatedList
             }
@@ -766,7 +872,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     isExecuting = false,
                     activeStep = null,
                     thinkingText = accumulatedThinking.ifBlank { null },
-                    modelName = "claude-code"
+                    modelName = modelTag
                 )
                 _messages.value = updatedList
             }
