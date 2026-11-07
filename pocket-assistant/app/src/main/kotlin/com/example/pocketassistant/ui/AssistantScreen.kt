@@ -524,8 +524,7 @@ fun AssistantScreen(
 @Composable
 fun MessageBubble(msg: DisplayMessage) {
     val isUser = msg.sender == "You"
-    val isTerminal = msg.isTerminal
-    val isClaudeChat = msg.sender == "Claude" && !msg.isTerminal
+    val isClaude = msg.sender == "Claude"
 
     val alignment = if (isUser) Alignment.End else Alignment.Start
 
@@ -554,102 +553,140 @@ fun MessageBubble(msg: DisplayMessage) {
                     modifier = Modifier.padding(14.dp)
                 )
             }
-        } else if (isTerminal) {
-            // Terminal Window Style Card for Claude Code
+        } else if (isClaude) {
+            // Unified Claude Code Message Card (Emerald Green UI)
             val isExecuting = msg.isExecuting
-            Surface(
-                color = Color(0xFF111215),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    width = if (isExecuting) 1.5.dp else 1.dp,
-                    color = if (isExecuting) Color(0xFF00FF7F) else Color(0xFF282A36)
+            val isError = msg.content.contains("✗ Error") || msg.content.contains("❌") || msg.content.contains("Error:")
+            val isStopped = msg.content.contains("🛑") || msg.content.contains("Stopped") || msg.content.contains("Interrupted")
+            val isSuccess = !isError && !isStopped
+
+            val infiniteTransition = rememberInfiniteTransition(label = "claudePulse")
+            val pulseAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(650, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
                 ),
-                tonalElevation = 4.dp,
+                label = "pulseAlpha"
+            )
+
+            Surface(
+                color = Color(0xFF0E1A18),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    width = if (isExecuting) 1.5.dp else 1.2.dp,
+                    color = if (isExecuting) Color(0xFF00FF7F).copy(alpha = pulseAlpha) else Color(0xFF00FF7F).copy(alpha = 0.5f)
+                ),
+                tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
-                    // Terminal Top Bar
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Header Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF1B1D24))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Traffic light window controls
-                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF5F56)))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFFBD2E)))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF27C93F)))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Icon(Icons.Default.Terminal, contentDescription = null, tint = Color(0xFF00FF7F), modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "claude-code (local)",
-                            color = Color(0xFFAAAAAA),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
+                            text = "🤖 Claude Code",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00FF7F)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = Color(0x3300FF7F),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.wrapContentSize(Alignment.Center)
+                        ) {
+                            Text(
+                                text = "Agent",
+                                fontSize = 10.sp,
+                                color = Color(0xFF00FF7F),
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 10.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
 
                         Spacer(modifier = Modifier.weight(1f))
 
+                        // Status Badge Capsule (Clean, un-stretched pill)
                         if (isExecuting) {
-                            val infiniteTransition = rememberInfiniteTransition(label = "terminalPulse")
-                            val pulseAlpha by infiniteTransition.animateFloat(
-                                initialValue = 0.3f,
-                                targetValue = 1f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(600, easing = LinearEasing),
-                                    repeatMode = RepeatMode.Reverse
-                                ),
-                                label = "pulseAlpha"
-                            )
                             Surface(
                                 color = Color(0x3300FF7F),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = pulseAlpha))
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = pulseAlpha)),
+                                modifier = Modifier.wrapContentSize(Alignment.Center)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(7.dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFF00FF7F).copy(alpha = pulseAlpha))
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "RUNNING",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF00FF7F),
-                                        fontFamily = FontFamily.Monospace
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 10.sp
                                     )
                                 }
                             }
                         } else {
-                            val isSuccess = !msg.content.contains("✗ Error") && !msg.content.contains("Interrupted")
+                            val badgeBg = when {
+                                isError -> Color(0x28FF5252)
+                                isStopped -> Color(0x28FFB300)
+                                else -> Color(0x2200FF7F)
+                            }
+                            val badgeBorder = when {
+                                isError -> Color(0xFFFF5252).copy(alpha = 0.6f)
+                                isStopped -> Color(0xFFFFB300).copy(alpha = 0.6f)
+                                else -> Color(0xFF00FF7F).copy(alpha = 0.5f)
+                            }
+                            val badgeColor = when {
+                                isError -> Color(0xFFFF5252)
+                                isStopped -> Color(0xFFFFB300)
+                                else -> Color(0xFF00FF7F)
+                            }
+                            val badgeText = when {
+                                isError -> "✗ Error"
+                                isStopped -> "⚠️ Stopped"
+                                else -> "✓ Completed"
+                            }
+
                             Surface(
-                                color = if (isSuccess) Color(0x2200FF7F) else Color(0x33FFB300),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, if (isSuccess) Color(0xFF00FF7F).copy(alpha = 0.5f) else Color(0xFFFFB300).copy(alpha = 0.5f))
+                                color = badgeBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, badgeBorder),
+                                modifier = Modifier.wrapContentSize(Alignment.Center)
                             ) {
-                                Text(
-                                    text = if (isSuccess) "✓ COMPLETED" else "⚠️ FINISHED",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSuccess) Color(0xFF00FF7F) else Color(0xFFFFB300),
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeColor,
+                                        lineHeight = 11.sp
+                                    )
+                                }
                             }
                         }
                     }
 
+                    // Progress Indicator when actively executing
                     if (isExecuting) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -660,55 +697,54 @@ fun MessageBubble(msg: DisplayMessage) {
                         )
                     }
 
-                    // Optional Streaming Thinking Section
+                    // Streaming Thinking Block
                     if (!msg.thinkingText.isNullOrBlank()) {
                         Surface(
-                            color = Color(0xFF161A24),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, Color(0xFF384358)),
+                            color = Color(0xFF142623),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF22443C)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "💭 Thinking & Reasoning",
-                                        color = Color(0xFF79A2D8),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
+                                Text(
+                                    text = "💭 Thinking & Reasoning",
+                                    color = Color(0xFF80CBC4),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = msg.thinkingText,
-                                    color = Color(0xFFC0CAD6),
-                                    fontSize = 11.5.sp,
+                                    color = Color(0xFFC0E0D8),
+                                    fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    lineHeight = 16.sp
+                                    lineHeight = 17.sp
                                 )
                             }
                         }
                     }
 
-                    // Terminal Code Output
-                    Text(
-                        text = msg.content,
-                        color = Color(0xFF00FF7F),
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    // Main Content
+                    if (msg.content.isNotBlank()) {
+                        Text(
+                            text = msg.content,
+                            color = Color(0xFFE8F5E9),
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
 
-                    // If actively executing, live status footer bar inside terminal card
+                    // Bottom status bar if executing
                     if (isExecuting) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF141822))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .background(Color(0xFF0A1412))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(
@@ -718,7 +754,7 @@ fun MessageBubble(msg: DisplayMessage) {
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = msg.activeStep?.ifBlank { "⚡ Claude is executing command..." } ?: "⚡ Claude is executing command...",
+                                text = msg.activeStep?.ifBlank { "⚡ Claude is executing..." } ?: "⚡ Claude is executing...",
                                 color = Color(0xFF00FF7F),
                                 fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -728,49 +764,6 @@ fun MessageBubble(msg: DisplayMessage) {
                             )
                         }
                     }
-                }
-            }
-        } else if (isClaudeChat) {
-            // Claude Agent Response Bubble (Non-terminal chat bubble)
-            Surface(
-                color = Color(0xFF0E1A18),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.2.dp, Color(0xFF00FF7F).copy(alpha = 0.6f)),
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    ) {
-                        Text(
-                            text = "🤖 Claude Code",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00FF7F)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = Color(0x3300FF7F),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "Agent",
-                                fontSize = 10.sp,
-                                color = Color(0xFF00FF7F),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = msg.content,
-                        color = Color(0xFFE8F5E9),
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp
-                    )
                 }
             }
         } else {
@@ -864,7 +857,7 @@ fun ThinkingLoaderCard(
         label = "alpha"
     )
 
-    val cardColor = if (isTerminal) Color(0xFF141822) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    val cardColor = if (isTerminal) Color(0xFF0E1A18) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
     val accentColor = if (isTerminal) Color(0xFF00FF7F) else MaterialTheme.colorScheme.primary
 
     Surface(
@@ -875,7 +868,9 @@ fun ThinkingLoaderCard(
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -883,17 +878,18 @@ fun ThinkingLoaderCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
+                        .padding(end = 8.dp)
                         .then(if (onShowGraph != null) Modifier.clickable { onShowGraph() } else Modifier)
                 ) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                         color = accentColor
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = statusText,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = accentColor,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
@@ -901,37 +897,62 @@ fun ThinkingLoaderCard(
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.wrapContentSize(Alignment.Center)
+                ) {
                     if (onShowGraph != null) {
                         Surface(
                             color = Color(0x3300E5FF),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, Color(0xFF00E5FF)),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.7f)),
                             modifier = Modifier
+                                .wrapContentSize(Alignment.Center)
                                 .clickable { onShowGraph() }
-                                .padding(end = 8.dp)
                         ) {
-                            Text(
-                                "⚡ Flow",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF00E5FF),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    "⚡ Flow",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00E5FF),
+                                    lineHeight = 11.sp
+                                )
+                            }
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onCancel,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
-                        border = BorderStroke(1.dp, Color(0xFFD32F2F)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(32.dp)
+                    Surface(
+                        color = Color(0x28D32F2F),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .wrapContentSize(Alignment.Center)
+                            .clickable { onCancel() }
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = "Cancel", modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Stop,
+                                contentDescription = "Cancel",
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                "Stop",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFF5252),
+                                lineHeight = 11.sp
+                            )
+                        }
                     }
                 }
             }

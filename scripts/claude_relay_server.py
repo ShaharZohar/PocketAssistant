@@ -1034,6 +1034,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             done_event_sent = False
             accumulated_stdout = ""
             final_result_summary = ""
+            has_streamed_deltas = False
 
             def send_sse(payload_str):
                 if client_disconnected.is_set():
@@ -1146,6 +1147,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                 if dtype == "text_delta":
                                     delta_text = delta.get("text", "")
                                     accumulated_stdout += delta_text
+                                    has_streamed_deltas = True
                                     send_sse(json.dumps({'type': 'stdout', 'text': delta_text}))
                                 elif dtype == "thinking_delta":
                                     thinking_text = delta.get("thinking", "")
@@ -1220,7 +1222,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                 if isinstance(item, dict):
                                     if item.get("type") == "text":
                                         txt = item.get("text", "")
-                                        if not accumulated_stdout:
+                                        if not has_streamed_deltas and not accumulated_stdout:
                                             accumulated_stdout = txt
                                             send_sse(json.dumps({'type': 'stdout', 'text': txt}))
                                     elif item.get("type") == "tool_use":
@@ -1251,7 +1253,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                             final_res = evt_obj.get("result", "")
                             if final_res:
                                 final_result_summary = final_res
-                                if not accumulated_stdout:
+                                if not has_streamed_deltas and not accumulated_stdout:
                                     accumulated_stdout = final_res
                                     send_sse(json.dumps({'type': 'stdout', 'text': final_res}))
 
