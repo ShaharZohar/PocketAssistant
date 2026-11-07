@@ -1,6 +1,7 @@
 package com.example.pocketassistant.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
@@ -831,34 +833,12 @@ fun MessageBubble(
                         )
                     }
 
-                    // Streaming Thinking Block
+                    // Structured Collapsible Thinking Block (ordered, bounded, collapsible)
                     if (!msg.thinkingText.isNullOrBlank()) {
-                        Surface(
-                            color = Color(0xFF142623),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, Color(0xFF22443C)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = "💭 Thinking & Reasoning",
-                                    color = Color(0xFF80CBC4),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = msg.thinkingText,
-                                    color = Color(0xFFC0E0D8),
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = 17.sp
-                                )
-                            }
-                        }
+                        ClaudeThinkingSection(
+                            thinkingText = msg.thinkingText,
+                            isExecuting = isExecuting
+                        )
                     }
 
                     // Main Content
@@ -1058,6 +1038,140 @@ fun MessageBubble(
                         color = Color(0xFFE8EAF6),
                         fontSize = 15.sp,
                         lineHeight = 22.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Collapsible & bounded thinking block for Claude Code reasoning output.
+ * Prioritizes the bottom-line response by keeping thinking collapsed by default.
+ */
+@Composable
+fun ClaudeThinkingSection(
+    thinkingText: String,
+    isExecuting: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    val wordCount = remember(thinkingText) {
+        thinkingText.split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
+    Surface(
+        color = Color(0xFF10221E),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFF1E3D35)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { isExpanded = !isExpanded }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .animateContentSize()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        text = if (isExecuting) "💭 Thinking in progress..." else "💭 Thought Process",
+                        color = Color(0xFF80CBC4),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = Color(0x3300FF7F),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "$wordCount words",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF00FF7F),
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    color = Color(0x1A00FF7F),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.6.dp, Color(0x4400FF7F))
+                ) {
+                    Text(
+                        text = if (isExpanded) "Hide ▲" else "Show Details ▼",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00FF7F),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (!isExpanded) {
+                val previewLine = thinkingText.lines().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+                if (previewLine.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = previewLine.take(90) + if (previewLine.length > 90) "..." else "",
+                        color = Color(0x88C0E0D8),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isExpanded) {
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = Color(0x2200FF7F))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = thinkingText.trim(),
+                        color = Color(0xFFC0E0D8),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = "Collapse ▲",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xAA80CBC4),
+                        modifier = Modifier
+                            .clickable { isExpanded = false }
+                            .padding(4.dp)
                     )
                 }
             }

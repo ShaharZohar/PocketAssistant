@@ -6,42 +6,39 @@ This file acts as the asynchronous communication bridge between your **Local Oll
 
 ## Current Status: [IDLE | PENDING_REVIEW | NEEDS_REVISION | APPROVED]
 **Status:** `APPROVED`  
-**Target File:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/SharedComponents.kt`  
+**Target File:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`  
 **Acting Model:** `qwen2.5:7b` + `Gemini Senior Reviewer`  
-**Iteration:** 7  
+**Iteration:** 8  
 
 ---
 
 ## 1. Task Requirements
 The user requested:
-> "for every claude request - no need of two messages ui boxes in the chat, the flow and the stop buttons can be at the bottom of the main message box. so only one box per request with everything"
+> "in claude code session, I see all the thinking phase, but it's kind of a mass. I want to see it ordered like with a span/collapse sections. in overal, the user want the bottom line, the response. If you are adding the thinking phase, it should be in span/collapse way, less mass and more constructed in the box message."
 
-Consolidate the Claude execution UI into a single message box:
-1. **Remove Duplicate Box**: Remove the second `ThinkingLoaderCard` box from rendering during Claude executions in both `AssistantScreen.kt` and `SharedComponents.kt` (`ChatPeekOverlay`).
-2. **Integrated Bottom Action Bar**: Inside `MessageBubble` for Claude (`isClaude`):
-   - Left: Circular spinner (`Color(0xFF00FF7F)`) + live step text (`msg.activeStep`).
-   - Right: Integrated `⚡ Flow` pill button (triggers process graph) + `🛑 Stop` button (stops execution).
-   - Post-Execution: Discreet `⚡ View Flow` pill on the completed card for easy workflow inspection.
+Structured Collapsible Thinking Section:
+1. Prioritize bottom-line response: Collapsed by default so user immediately sees final answer without endless scrolling.
+2. Collapsed summary: `💭 Thought Process` (or `💭 Thinking in progress...`), word count badge (`X words`), single-line italicized preview snippet, and `Show Details ▼` toggle.
+3. Expanded inspection: Monospace scrollable container bounded to `maxHeight = 260.dp` with horizontal divider and `Collapse ▲` button.
+4. Seamless integration: Smooth animated height transition (`animateContentSize`), embedded cleanly inside the Claude emerald message card.
 
 ---
 
 ## 2. Local Ollama Proposed Implementation
 Drafted by `qwen2.5:7b` via `ollama_chat`:
-- Refactored `MessageBubble` to accept `onCancel` and `onShowGraph` callbacks.
-- Integrated the flow and stop buttons into the Claude card's bottom container.
-- Filtered `ThinkingLoaderCard` out of `LazyColumn` for Claude requests.
+- Created `ClaudeThinkingSection` composable with `isExpanded` state.
+- Bounded inner thinking box with `Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())`.
+- Integrated word count and preview line in collapsed state.
 
 ---
 
 ## 3. Gemini Review Feedback
 *   **Status**: `APPROVED`
-*   **UI & UX Quality Verification**:
-    - `AssistantScreen.kt`:
-      - `MessageBubble` accepts `onCancel: (() -> Unit)? = null` and `onShowGraph: (() -> Unit)? = null`.
-      - Integrated the bottom action row directly within the emerald card surface.
-      - In `LazyColumn`, `ThinkingLoaderCard` is guarded by `!isClaudeActive`, ensuring exactly one clean box is shown per Claude task.
-    - `SharedComponents.kt`:
-      - Updated `ChatPeekOverlay` with identical single-box logic.
-    - **Tests & Build**:
-      - `./gradlew testDebugUnitTest` passed 100%.
-      - Compiled fresh APK and streamed install to paired device `100.117.128.74` with `Success`.
+*   **Architectural & UX Verification**:
+    - Replaced the unconstrained `Surface` in `MessageBubble` with `ClaudeThinkingSection`.
+    - Thinking section maintains collapsed state across streaming recompositions without jarring expansions.
+    - User response (`msg.content`) remains immediately prominent and unhindered.
+*   **Verification**:
+    - `./gradlew testDebugUnitTest` passed cleanly.
+    - `./gradlew assembleDebug` built successfully.
+    - Streamed install to paired device `100.117.128.74` with `Success`.
