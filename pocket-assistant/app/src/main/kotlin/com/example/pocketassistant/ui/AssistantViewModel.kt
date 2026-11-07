@@ -71,6 +71,13 @@ data class ServiceHealth(
 )
 
 @Serializable
+data class SubagentStep(
+    val type: String = "subagent", // "subagent", "skill", "tool"
+    val name: String,
+    val description: String = ""
+)
+
+@Serializable
 data class DisplayMessage(
     val sender: String,
     val content: String,
@@ -78,7 +85,8 @@ data class DisplayMessage(
     val modelName: String? = null,
     val isExecuting: Boolean = false,
     val activeStep: String? = null,
-    val thinkingText: String? = null
+    val thinkingText: String? = null,
+    val subagentSteps: List<SubagentStep> = emptyList()
 )
 
 class AssistantViewModel @JvmOverloads constructor(
@@ -560,6 +568,43 @@ class AssistantViewModel @JvmOverloads constructor(
                 else -> AvatarEmotion.NEUTRAL
             }
         }
+
+        /**
+         * Separates legacy or streamed tool/subagent/skill markers from the raw output,
+         * ensuring the user sees only the pure bottom-line response in the message card.
+         */
+        fun parseStepsAndCleanContent(
+            rawContent: String,
+            currentSteps: List<SubagentStep> = emptyList()
+        ): Pair<List<SubagentStep>, String> {
+            val allSteps = currentSteps.toMutableList()
+            val cleanLines = mutableListOf<String>()
+
+            for (line in rawContent.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("🛠️") || trimmed.startsWith("🤖") || trimmed.startsWith("🧩")) {
+                    val type = when {
+                        trimmed.contains("skill", ignoreCase = true) || trimmed.startsWith("🧩") -> "skill"
+                        trimmed.contains("subagent", ignoreCase = true) || trimmed.contains("agent", ignoreCase = true) || trimmed.startsWith("🤖") -> "subagent"
+                        else -> "tool"
+                    }
+                    val cleanText = trimmed.removePrefix("🛠️").removePrefix("🤖").removePrefix("🧩").trim()
+                    val nameMatch = Regex("\\[([^\\]]+)\\]").find(cleanText)
+                    val name = nameMatch?.groupValues?.get(1) ?: cleanText.take(40)
+                    val desc = cleanText.substringAfter("]", "").removePrefix(" ->").trim()
+
+                    val exists = allSteps.any { it.name == name && it.description == desc }
+                    if (!exists) {
+                        allSteps.add(SubagentStep(type = type, name = name, description = desc))
+                    }
+                } else {
+                    cleanLines.add(line)
+                }
+            }
+
+            val cleanText = cleanLines.joinToString("\n").trim()
+            return Pair(allSteps, cleanText)
+        }
     }
 
     /**
@@ -702,6 +747,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
         var claudeOutput = ""
         var accumulatedThinking = ""
+        val accumulatedSteps = mutableListOf<SubagentStep>()
         var taskCompletedOrFailed = false
         val messageIndex = _messages.value.size
         _messages.value = _messages.value + DisplayMessage(
@@ -711,7 +757,8 @@ class AssistantViewModel @JvmOverloads constructor(
             isExecuting = true,
             activeStep = "⚡ Initializing Claude [${config.modelShortName} • ${config.displayPermissionMode}]...",
             thinkingText = null,
-            modelName = modelTag
+            modelName = modelTag,
+            subagentSteps = emptyList()
         )
         fetchSystemProcesses()
 
@@ -744,21 +791,18 @@ class AssistantViewModel @JvmOverloads constructor(
                     "tool_use" -> {
                         val tool = event.tool_name ?: event.tool ?: "Tool"
                         val input = event.tool_input ?: ""
-                        val displayInput = if (input.isNotBlank()) " -> " + input.replace("\n", " ").take(100) else ""
-                        if (claudeOutput.isBlank()) {
-                            claudeOutput = "🛠️ [$tool]$displayInput\n\n"
-                        } else if (!claudeOutput.endsWith("\n\n")) {
-                            claudeOutput += "\n🛠️ [$tool]$displayInput\n\n"
-                        } else {
-                            claudeOutput += "🛠️ [$tool]$displayInput\n\n"
-                        }
+                        val isSkill = tool.contains("skill", ignoreCase = true) || input.contains("skill", ignoreCase = true)
+                        val isAgent = tool.equals("Agent", ignoreCase = true) || tool.contains("agent", ignoreCase = true)
+                        val stepType = if (isSkill) "skill" else if (isAgent) "subagent" else "tool"
+                        val displayInput = if (input.isNotBlank()) input.replace("\n", " ").take(150) else ""
+                        accumulatedSteps.add(SubagentStep(type = stepType, name = tool, description = displayInput))
                         _thinkingStatus.value = "⚡ $tool executing..."
                         _avatarVisualState.value = AvatarVisualState.THINKING
                     }
                     "subagent" -> {
                         val agentName = event.subagent ?: "Subagent"
                         val stepDesc = event.step ?: "Running subagent task"
-                        claudeOutput += "\n🤖 [$agentName] $stepDesc\n\n"
+                        accumulatedSteps.add(SubagentStep(type = "subagent", name = agentName, description = stepDesc))
                         _thinkingStatus.value = "🤖 $agentName: $stepDesc"
                         _avatarVisualState.value = AvatarVisualState.THINKING
                     }
@@ -782,9 +826,10 @@ class AssistantViewModel @JvmOverloads constructor(
                         if (claudeOutput.isBlank()) {
                             claudeOutput = event.result ?: "✓ Task completed successfully."
                         }
+                        val (allSteps, cleanResponse) = parseStepsAndCleanContent(claudeOutput, accumulatedSteps)
                         _avatarVisualState.value = AvatarVisualState.SPEAKING
-                        _avatarLastSpoken.value = claudeOutput
-                        voiceManager?.feedTokenToSpeech(claudeOutput)
+                        _avatarLastSpoken.value = cleanResponse
+                        voiceManager?.feedTokenToSpeech(cleanResponse)
                         fetchSystemProcesses()
                     }
                     "error" -> {
@@ -800,16 +845,18 @@ class AssistantViewModel @JvmOverloads constructor(
                 }
 
                 val isStillExecuting = !taskCompletedOrFailed
+                val (allSteps, cleanResponse) = parseStepsAndCleanContent(claudeOutput, accumulatedSteps)
                 val updatedList = _messages.value.toMutableList()
                 if (messageIndex < updatedList.size) {
                     updatedList[messageIndex] = DisplayMessage(
                         sender = "Claude",
-                        content = claudeOutput,
+                        content = cleanResponse,
                         isTerminal = false,
                         isExecuting = isStillExecuting,
                         activeStep = if (isStillExecuting) _thinkingStatus.value else null,
                         thinkingText = accumulatedThinking.ifBlank { null },
-                        modelName = modelTag
+                        modelName = modelTag,
+                        subagentSteps = allSteps
                     )
                     _messages.value = updatedList
                 }
@@ -822,16 +869,18 @@ class AssistantViewModel @JvmOverloads constructor(
             } else {
                 "🛑 [Command execution stopped by user]"
             }
+            val (allSteps, cleanCutText) = parseStepsAndCleanContent(cutText, accumulatedSteps)
             val updatedList = _messages.value.toMutableList()
             if (messageIndex < updatedList.size) {
                 updatedList[messageIndex] = DisplayMessage(
                     sender = "Claude",
-                    content = cutText,
+                    content = cleanCutText,
                     isTerminal = false,
                     isExecuting = false,
                     activeStep = null,
                     thinkingText = accumulatedThinking.ifBlank { null },
-                    modelName = modelTag
+                    modelName = modelTag,
+                    subagentSteps = allSteps
                 )
                 _messages.value = updatedList
             }
@@ -863,16 +912,18 @@ class AssistantViewModel @JvmOverloads constructor(
             } else {
                 "⚠️ [Interrupted: $errorSummary]"
             }
+            val (allSteps, cleanErrMsg) = parseStepsAndCleanContent(finalMsg, accumulatedSteps)
             val updatedList = _messages.value.toMutableList()
             if (messageIndex < updatedList.size) {
                 updatedList[messageIndex] = DisplayMessage(
                     sender = "Claude",
-                    content = finalMsg,
+                    content = cleanErrMsg,
                     isTerminal = false,
                     isExecuting = false,
                     activeStep = null,
                     thinkingText = accumulatedThinking.ifBlank { null },
-                    modelName = modelTag
+                    modelName = modelTag,
+                    subagentSteps = allSteps
                 )
                 _messages.value = updatedList
             }
@@ -885,15 +936,17 @@ class AssistantViewModel @JvmOverloads constructor(
                 taskCompletedOrFailed = true
                 val updatedList = _messages.value.toMutableList()
                 val currentMsg = updatedList[messageIndex]
-                val finalContent = if (currentMsg.content.isNotBlank()) {
-                    currentMsg.content
+                val (allSteps, cleanContent) = parseStepsAndCleanContent(currentMsg.content, currentMsg.subagentSteps)
+                val finalContent = if (cleanContent.isNotBlank()) {
+                    cleanContent
                 } else {
                     "✓ Task finished. Master plan and execution logs updated."
                 }
                 updatedList[messageIndex] = currentMsg.copy(
                     isExecuting = false,
                     activeStep = null,
-                    content = finalContent
+                    content = finalContent,
+                    subagentSteps = allSteps
                 )
                 _messages.value = updatedList
             }

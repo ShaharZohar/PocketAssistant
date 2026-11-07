@@ -71,7 +71,11 @@ class AssistantViewModelTest {
             modelName = "claude-code",
             isExecuting = false,
             activeStep = null,
-            thinkingText = "Reasoning completed."
+            thinkingText = "Reasoning completed.",
+            subagentSteps = listOf(
+                SubagentStep("subagent", "Subagent (a2a97e8c)", "Subagent task in progress"),
+                SubagentStep("skill", "Skill", "code-review")
+            )
         )
 
         val serialized = json.encodeToString(DisplayMessage.serializer(), original)
@@ -84,6 +88,33 @@ class AssistantViewModelTest {
         assertEquals(original.isExecuting, decoded.isExecuting)
         assertNull(decoded.activeStep)
         assertEquals(original.thinkingText, decoded.thinkingText)
+        assertEquals(2, decoded.subagentSteps.size)
+        assertEquals("subagent", decoded.subagentSteps[0].type)
+        assertEquals("Subagent (a2a97e8c)", decoded.subagentSteps[0].name)
+        assertEquals("skill", decoded.subagentSteps[1].type)
+    }
+
+    @Test
+    fun testParseStepsAndCleanContent_extractsMarkersAndLeavesCleanBottomLine() {
+        val raw = """
+            🛠️ [Bash] -> git status
+            🤖 [Subagent (46dd710d)] Subagent working...
+            🧩 [Skill] -> code-review
+            
+            The working tree is completely clean and all 15 tests pass.
+        """.trimIndent()
+
+        val (steps, cleanContent) = AssistantViewModel.parseStepsAndCleanContent(raw)
+
+        assertEquals(3, steps.size)
+        assertEquals("tool", steps[0].type)
+        assertEquals("Bash", steps[0].name)
+        assertEquals("subagent", steps[1].type)
+        assertEquals("Subagent (46dd710d)", steps[1].name)
+        assertEquals("skill", steps[2].type)
+        assertEquals("Skill", steps[2].name)
+
+        assertEquals("The working tree is completely clean and all 15 tests pass.", cleanContent)
     }
 
     @Test

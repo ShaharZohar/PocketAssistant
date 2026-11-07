@@ -6,39 +6,45 @@ This file acts as the asynchronous communication bridge between your **Local Oll
 
 ## Current Status: [IDLE | PENDING_REVIEW | NEEDS_REVISION | APPROVED]
 **Status:** `APPROVED`  
-**Target File:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`  
+**Target Files:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantViewModel.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`, `pocket-assistant/app/src/test/kotlin/com/example/pocketassistant/ui/AssistantViewModelTest.kt`  
 **Acting Model:** `qwen2.5:7b` + `Gemini Senior Reviewer`  
-**Iteration:** 8  
+**Iteration:** 9  
 
 ---
 
 ## 1. Task Requirements
 The user requested:
-> "in claude code session, I see all the thinking phase, but it's kind of a mass. I want to see it ordered like with a span/collapse sections. in overal, the user want the bottom line, the response. If you are adding the thinking phase, it should be in span/collapse way, less mass and more constructed in the box message."
+> "I still see in a claude code message some subagents info and skills... all of this info should be there, but in span/collapse way. so the user will see the result bottom line"
 
-Structured Collapsible Thinking Section:
-1. Prioritize bottom-line response: Collapsed by default so user immediately sees final answer without endless scrolling.
-2. Collapsed summary: `💭 Thought Process` (or `💭 Thinking in progress...`), word count badge (`X words`), single-line italicized preview snippet, and `Show Details ▼` toggle.
-3. Expanded inspection: Monospace scrollable container bounded to `maxHeight = 260.dp` with horizontal divider and `Collapse ▲` button.
-4. Seamless integration: Smooth animated height transition (`animateContentSize`), embedded cleanly inside the Claude emerald message card.
+Key Objectives:
+1. **Preserve All Details**: Subagent executions (`🤖`), skill invocations (`🧩`), and tool calls (`🛠️`) must be retained and structured.
+2. **Span / Collapse UI**: Encapsulate all subagents, skills, and tools into a collapsible section (`ClaudeSubagentsSkillsSection`), collapsed by default with a compact summary pill (`🤖 Subagents & Skills (X items) [Show Details ▼]`).
+3. **Clean Bottom-Line Response**: Ensure `content` shown prominently to the user is 100% pure final response/action, stripped of raw execution prefixes and intermediate status dumps.
 
 ---
 
 ## 2. Local Ollama Proposed Implementation
 Drafted by `qwen2.5:7b` via `ollama_chat`:
-- Created `ClaudeThinkingSection` composable with `isExpanded` state.
-- Bounded inner thinking box with `Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())`.
-- Integrated word count and preview line in collapsed state.
+- Added `SubagentStep(type, name, description)` data model.
+- Proposed `cleanBottomLineContent` text cleaner.
+- Proposed collapsible `ClaudeSubagentsSkillsSection` component with expand/collapse toggle.
 
 ---
 
-## 3. Gemini Review Feedback
+## 3. Gemini Senior Review & Refinements Applied
 *   **Status**: `APPROVED`
-*   **Architectural & UX Verification**:
-    - Replaced the unconstrained `Surface` in `MessageBubble` with `ClaudeThinkingSection`.
-    - Thinking section maintains collapsed state across streaming recompositions without jarring expansions.
-    - User response (`msg.content`) remains immediately prominent and unhindered.
+*   **Architecture & Data Safety**:
+    - Added `SubagentStep` with `@Serializable` and added `subagentSteps: List<SubagentStep> = emptyList()` to `DisplayMessage`, ensuring backward-compatible JSON serialization.
+    - Updated `AssistantViewModel`'s Claude event collector:
+      - Tools (`tool_use`) are classified into `skill`, `subagent`, or `tool`.
+      - Subagents (`subagent`) are captured with agent name and task description.
+      - Stopped dumping raw `🛠️ [...]` and `🤖 [...]` strings into `claudeOutput`.
+      - Implemented `parseStepsAndCleanContent(rawContent, currentSteps)` to extract any streamed or legacy markers from `content` and return pure bottom-line text.
+    - Updated `ClaudeSubagentsSkillsSection` in Compose:
+      - Collapsed by default taking minimal vertical space with a summary badge (`X subagents, Y skills`) and latest step preview.
+      - Expanded view is vertically scrollable up to `maxHeight = 240.dp` with badges for `🧩 SKILL`, `🤖 AGENT`, and `🛠️ TOOL`.
 *   **Verification**:
+    - `AssistantViewModelTest.kt` passes with 100% success on serialization roundtrips and text extraction.
     - `./gradlew testDebugUnitTest` passed cleanly.
     - `./gradlew assembleDebug` built successfully.
-    - Streamed install to paired device `100.117.128.74` with `Success`.
+    - Deployed and installed APK onto paired mobile device `100.117.128.74` with `Success`.

@@ -841,16 +841,28 @@ fun MessageBubble(
                         )
                     }
 
-                    // Main Content
-                    if (msg.content.isNotBlank()) {
+                    // Structured Collapsible Subagents & Skills Section (span/collapse, ordered, bounded)
+                    val (effectiveSteps, bottomLineContent) = remember(msg.content, msg.subagentSteps) {
+                        AssistantViewModel.parseStepsAndCleanContent(msg.content, msg.subagentSteps)
+                    }
+
+                    if (effectiveSteps.isNotEmpty()) {
+                        ClaudeSubagentsSkillsSection(
+                            steps = effectiveSteps,
+                            isExecuting = isExecuting
+                        )
+                    }
+
+                    // Main Content (Pure Bottom Line!)
+                    if (bottomLineContent.isNotBlank()) {
                         Text(
-                            text = msg.content,
+                            text = bottomLineContent,
                             color = Color(0xFFE8F5E9),
                             fontSize = 14.5.sp,
                             lineHeight = 21.sp,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
-                    } else if (isExecuting && msg.thinkingText.isNullOrBlank()) {
+                    } else if (isExecuting && msg.thinkingText.isNullOrBlank() && effectiveSteps.isEmpty()) {
                         Text(
                             text = "⚡ Initializing and executing command...",
                             color = Color(0x9900FF7F),
@@ -1157,6 +1169,203 @@ fun ClaudeThinkingSection(
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 17.sp
                     )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = "Collapse ▲",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xAA80CBC4),
+                        modifier = Modifier
+                            .clickable { isExpanded = false }
+                            .padding(4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Collapsible & bounded section for Subagents, Skills, and Tools execution details.
+ * Collapsed by default so the user immediately sees the bottom line response.
+ */
+@Composable
+fun ClaudeSubagentsSkillsSection(
+    steps: List<SubagentStep>,
+    isExecuting: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (steps.isEmpty()) return
+
+    var isExpanded by remember { mutableStateOf(false) }
+
+    val subagentCount = remember(steps) { steps.count { it.type == "subagent" } }
+    val skillCount = remember(steps) { steps.count { it.type == "skill" } }
+    val toolCount = remember(steps) { steps.count { it.type == "tool" } }
+
+    val summaryText = remember(subagentCount, skillCount, toolCount) {
+        val parts = mutableListOf<String>()
+        if (subagentCount > 0) parts.add("$subagentCount subagent${if (subagentCount > 1) "s" else ""}")
+        if (skillCount > 0) parts.add("$skillCount skill${if (skillCount > 1) "s" else ""}")
+        if (toolCount > 0 && subagentCount == 0 && skillCount == 0) parts.add("$toolCount tool${if (toolCount > 1) "s" else ""}")
+        if (parts.isEmpty()) "${steps.size} steps" else parts.joinToString(", ")
+    }
+
+    Surface(
+        color = Color(0xFF10221E),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFF1E3D35)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { isExpanded = !isExpanded }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .animateContentSize()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        text = if (isExecuting) "🤖 Subagents & Skills running..." else "🤖 Subagents & Skills",
+                        color = Color(0xFF80CBC4),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = Color(0x3300E5FF),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = summaryText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF00E5FF),
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    color = Color(0x1A00E5FF),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.6.dp, Color(0x4400E5FF))
+                ) {
+                    Text(
+                        text = if (isExpanded) "Hide ▲" else "Show Details ▼",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00E5FF),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (!isExpanded) {
+                val lastStep = steps.lastOrNull()
+                if (lastStep != null) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val preview = "${lastStep.name}: ${lastStep.description.ifBlank { "Task in progress" }}"
+                    Text(
+                        text = preview.take(90) + if (preview.length > 90) "..." else "",
+                        color = Color(0x88C0E0D8),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isExpanded) {
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = Color(0x2200E5FF))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    steps.forEach { step ->
+                        Surface(
+                            color = Color(0xFF0A1815),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.6.dp, Color(0xFF1E3D35)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    val (badgeBg, badgeColor, badgeLabel) = when (step.type) {
+                                        "skill" -> Triple(Color(0x33FFD54F), Color(0xFFFFD54F), "🧩 SKILL")
+                                        "subagent" -> Triple(Color(0x33B388FF), Color(0xFFB388FF), "🤖 AGENT")
+                                        else -> Triple(Color(0x3300FF7F), Color(0xFF00FF7F), "🛠️ TOOL")
+                                    }
+                                    Surface(
+                                        color = badgeBg,
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = step.name,
+                                        color = Color(0xFFE0F2F1),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (step.description.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = step.description,
+                                        color = Color(0xFF80CBC4),
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 15.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
