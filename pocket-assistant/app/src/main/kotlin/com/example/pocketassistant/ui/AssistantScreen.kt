@@ -267,7 +267,7 @@ fun AssistantScreen(
                         item {
                             ThinkingLoaderCard(
                                 isTerminal = false,
-                                statusText = thinkingStatus.ifBlank { "🧠 Chat is thinking..." },
+                                statusText = thinkingStatus.ifBlank { "✨ Zull is thinking..." },
                                 onCancel = { viewModel.cancelCurrentTask(voiceManager) },
                                 onShowGraph = {
                                     viewModel.fetchSystemProcesses()
@@ -968,7 +968,7 @@ fun MessageBubble(
                         modifier = Modifier.padding(bottom = 6.dp)
                     ) {
                         Text(
-                            text = "💬 Chat",
+                            text = if (msg.sender == "Zull" || msg.sender == "Chat") "✨ Zull" else msg.sender,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF00E5FF)

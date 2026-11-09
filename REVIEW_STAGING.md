@@ -6,57 +6,43 @@ This file acts as the asynchronous communication bridge between your **Local Oll
 
 ## Current Status: [IDLE | PENDING_REVIEW | NEEDS_REVISION | APPROVED]
 **Status:** `APPROVED`  
-**Target Files:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/MainActivity.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AvatarScreen.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/SharedComponents.kt`  
+**Target Files:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantViewModel.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`  
 **Acting Model:** `qwen2.5:7b` + `Gemini Senior Reviewer`  
-**Iteration:** 11  
+**Iteration:** 12  
 
 ---
 
 ## 1. Task Requirements
 The user requested:
-> "tabs chat and Zull should be side by side
-> Zull assistant will work like chat, only with ollama models, no claude code options while using the avatar . 
-> remove the walki talki phrase, it should be just "listen" and "stop""
+> "Use gemini and impersonate my ollama models here, so I will have a persona of highly motivated AI Developer assistant, allow me to ask him questions on architecture, programming, infrastructure, mobile and web development. The name of the assistant is Zull. he was created to help me and guide me around complex topics and development learning and tasks"
+> "perfect, add it to my assistant project here so by using the app, I will be answered by Zull"
 
 Key Objectives:
-1. **Side-by-side Tabs**: Reorder bottom navigation to place `Chat` and `Zull` adjacent to each other:
-   - Tab 0: Chat
-   - Tab 1: Zull
-   - Tab 2: Controller
-   - Tab 3: Sessions
-2. **Pure Ollama in Zull (Avatar)**:
-   - Remove all Claude Code UI, triggers, badges, and controller dialogs from `AvatarScreen`.
-   - Embed `ModelSelectorDropdown` in `AvatarScreen` header for direct Ollama model selection.
-   - Enforce `ensureModeSession(AssistantMode.OLLAMA_CHAT)` on Zull entry.
-3. **Replace Walkie-Talkie Wording with "Listen" & "Stop"**:
-   - Eliminate all references to "Walkie-Talkie".
-   - State titles show "Ready", "Listening...", "Speaking...", or "Consulting AI...".
-   - Control buttons display simple, direct actions: "Listen" (when idle) and "Stop" (when listening, speaking, or processing) with compact 8dp corners.
+1. **Zull System Persona**: Embed an authoritative, highly motivated AI developer system prompt into Ollama chat requests in the Android app.
+2. **Assistant Attribution**: Set sender to `"Zull"` across chat messages, status notifications, and thinking states.
+3. **Domain Coverage**: Ensure the prompt instructs the model to guide and advise across software architecture, programming, infrastructure/DevOps, mobile and web development.
 
 ---
 
 ## 2. Local Ollama Proposed Implementation
 Drafted via `qwen2.5:7b`:
-- Updated tab index mapping in `MainActivity.kt`.
-- Cleaned up `AvatarScreen.kt` state indicators and controls.
+- Added `ZULL_SYSTEM_PROMPT` constant.
+- Updated `executeOllamaChat` to prepend `ChatMessage(role = "system", content = ZULL_SYSTEM_PROMPT)` to history.
+- Replaced `"Chat"` with `"Zull"` in `DisplayMessage` and `_activeAgentTag`.
 
 ---
 
 ## 3. Gemini Senior Review & Refinements Applied
 *   **Status**: `APPROVED`
-*   **Architecture & Polish**:
-    - `MainActivity.kt`:
-      - Reordered navigation items: `Chat` (0) -> `Zull` (1) -> `Controller` (2) -> `Sessions` (3).
-      - Clicking either Chat or Zull ensures `OLLAMA_CHAT` session is active.
-      - Selecting Claude session in `ChatSessionsScreen` switches to Tab 2 (`Controller`).
-    - `AvatarScreen.kt`:
-      - Removed `claudeConfig`, `showClaudeControllerDialog`, and all Claude checks.
-      - Integrated `ModelSelectorDropdown` directly into the portrait top bar.
-      - Tapping/holding orb triggers listening cleanly without walkie-talkie phrasing.
-      - Clear single-action buttons: "Listen" (idle) and "Stop" (listening / speaking / processing).
-    - `SharedComponents.kt`:
-      - Scaled `ModelSelectorDropdown` shape to `8.dp`.
+*   **Architecture & Safety**:
+    - `AssistantViewModel.kt`:
+      - Defined `ZULL_SYSTEM_PROMPT` emphasizing software architecture, clean code, infra, and mobile/web development with a proactive engineering mindset.
+      - Prepend system prompt to every outgoing Ollama stream request without polluting persisted `chatHistory` with duplicate system messages.
+      - Updated `_activeAgentTag`, `_thinkingStatus` (`"✨ Zull (model) is thinking..."`), and `DisplayMessage` sender to `"Zull"`.
+    - `AssistantScreen.kt`:
+      - Display `"✨ Zull"` badge on assistant message bubbles.
+      - Updated thinking loader to show `"✨ Zull is thinking..."`.
 *   **Verification**:
-    - Unit tests (`./gradlew testDebugUnitTest`) passed 100%.
-    - APK built cleanly (`./gradlew assembleDebug`).
-    - Streamed and verified running on physical Samsung tablet `SM_T976B`.
+    - `./gradlew testDebugUnitTest` passed with 100% success.
+    - `./gradlew assembleDebug` assembled APK cleanly.
+    - Stream installed and launched on Samsung tablet `SM_T976B`.

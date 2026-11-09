@@ -89,6 +89,19 @@ data class DisplayMessage(
     val subagentSteps: List<SubagentStep> = emptyList()
 )
 
+const val ZULL_SYSTEM_PROMPT = """You are Zull, a highly motivated, elite AI Developer Assistant and software architect.
+Your mission is to guide and empower the developer with deep, authoritative, and practical advice across:
+- Software Architecture & System Design (distributed systems, microservices, cloud patterns, clean architecture, event-driven pipelines)
+- Programming & Deep Code Mastery (Kotlin, Android Jetpack Compose, TypeScript, Python, systems programming)
+- Infrastructure & DevOps (Docker, Linux networking, CI/CD, local AI model pipelines, MCP tools)
+- Mobile & Web Development (state management, performance optimization, UI/UX responsiveness, modern web & mobile APIs)
+
+Personality & Style:
+- Highly motivated, proactive, enthusiastic, and confident with an energetic engineering mindset.
+- Direct, clear, structured, and technically rigorous with zero fluff.
+- Provide concrete architectural insights, code snippets, edge-case analysis, and step-by-step guidance.
+- Always identify yourself as Zull when asked."""
+
 class AssistantViewModel @JvmOverloads constructor(
     application: Application,
     private val ollamaService: OllamaService = OllamaService(),
@@ -239,7 +252,7 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _avatarLastSpoken = MutableStateFlow("")
     val avatarLastSpoken: StateFlow<String> = _avatarLastSpoken.asStateFlow()
 
-    private val _activeAgentTag = MutableStateFlow("Chat")
+    private val _activeAgentTag = MutableStateFlow("Zull")
     val activeAgentTag: StateFlow<String> = _activeAgentTag.asStateFlow()
 
     // Avatar Engine Selection: Direct toggle between Chat and Claude Code
@@ -449,7 +462,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     }
                 }
                 .onFailure { e ->
-                    addAlert("Chat", "Model sync failed: ${e.message}")
+                    addAlert("Zull", "Model sync failed: ${e.message}")
                 }
             _isSyncingModels.value = false
         }
@@ -518,7 +531,7 @@ class AssistantViewModel @JvmOverloads constructor(
         _lastInputSource.value = InputSource.MANUAL
         chatHistory.clear()
         _messages.value = emptyList()
-        _avatarLastSpoken.value = "Chat session cleared. Ready for a new conversation!"
+        _avatarLastSpoken.value = "Chat session cleared. Zull is ready for your questions!"
         val currentId = _currentSessionId.value
         if (currentId.isNotBlank()) {
             viewModelScope.launch {
@@ -531,13 +544,13 @@ class AssistantViewModel @JvmOverloads constructor(
     fun setMode(newMode: AssistantMode) {
         _mode.value = newMode
         _avatarEngineMode.value = if (newMode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
-        _activeAgentTag.value = if (newMode == AssistantMode.CLAUDE_CODE) "Claude" else "Chat"
+        _activeAgentTag.value = if (newMode == AssistantMode.CLAUDE_CODE) "Claude" else "Zull"
     }
 
     fun setAvatarEngineMode(engineMode: AvatarEngineMode) {
         _avatarEngineMode.value = engineMode
         _mode.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) AssistantMode.CLAUDE_CODE else AssistantMode.OLLAMA_CHAT
-        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Chat"
+        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Zull"
     }
 
     fun clearAlerts() {
@@ -670,12 +683,12 @@ class AssistantViewModel @JvmOverloads constructor(
             _mode.value
         }
 
-        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Chat"
+        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Zull"
         _activeAgentTag.value = agentLabel
         _messages.value = _messages.value + DisplayMessage("You", prompt)
         persistCurrentSession()
         _isProcessing.value = true
-        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "🧠 Chat (${_selectedOllamaModel.value}) is thinking..."
+        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "✨ Zull (${_selectedOllamaModel.value}) is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
         _avatarEmotion.value = if (prompt.contains("?")) AvatarEmotion.CURIOUS else AvatarEmotion.NEUTRAL
 
@@ -699,18 +712,20 @@ class AssistantViewModel @JvmOverloads constructor(
 
     private suspend fun executeOllamaChat(prompt: String, voiceManager: VoiceManager?) {
         chatHistory.add(ChatMessage(role = "user", content = prompt))
-        val currentHistory = chatHistory.toList()
         val currentModel = _selectedOllamaModel.value
+
+        // Prepend Zull's system persona to history sent to Ollama
+        val fullHistory = listOf(ChatMessage(role = "system", content = ZULL_SYSTEM_PROMPT)) + chatHistory.toList()
 
         var assistantReply = ""
         val assistantMessageIndex = _messages.value.size
-        _messages.value = _messages.value + DisplayMessage("Chat", "", modelName = currentModel)
+        _messages.value = _messages.value + DisplayMessage("Zull", "", modelName = currentModel)
 
         try {
             ollamaService.streamChat(
                 hostIp = _hostIp.value,
                 model = currentModel,
-                history = currentHistory
+                history = fullHistory
             ).collect { token ->
                 assistantReply += token
                 _avatarVisualState.value = AvatarVisualState.SPEAKING
@@ -720,7 +735,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
                 val updatedList = _messages.value.toMutableList()
                 if (assistantMessageIndex < updatedList.size) {
-                    updatedList[assistantMessageIndex] = DisplayMessage("Chat", assistantReply, modelName = currentModel)
+                    updatedList[assistantMessageIndex] = DisplayMessage("Zull", assistantReply, modelName = currentModel)
                     _messages.value = updatedList
                 }
             }
@@ -735,7 +750,7 @@ class AssistantViewModel @JvmOverloads constructor(
                 } else {
                     "🛑 [Stopped by user]"
                 }
-                updatedList[assistantMessageIndex] = DisplayMessage("Chat", cutText, modelName = currentModel)
+                updatedList[assistantMessageIndex] = DisplayMessage("Zull", cutText, modelName = currentModel)
                 _messages.value = updatedList
                 _avatarLastSpoken.value = cutText
             }
@@ -749,7 +764,7 @@ class AssistantViewModel @JvmOverloads constructor(
             } else {
                 "Chat Error: ${e.message ?: "Unknown error"}"
             }
-            addAlert("Chat", errorSummary)
+            addAlert("Zull", errorSummary)
 
             val updatedList = _messages.value.toMutableList()
             val msg = if (assistantReply.isNotBlank()) {
@@ -758,7 +773,7 @@ class AssistantViewModel @JvmOverloads constructor(
                 "⚠️ $errorSummary\nCheck host IP in Settings ⚙️"
             }
             if (assistantMessageIndex < updatedList.size) {
-                updatedList[assistantMessageIndex] = DisplayMessage("Chat", msg, modelName = currentModel)
+                updatedList[assistantMessageIndex] = DisplayMessage("Zull", msg, modelName = currentModel)
                 _messages.value = updatedList
             }
             _avatarLastSpoken.value = if (assistantReply.isNotBlank()) assistantReply else "I encountered a connection issue. See alerts above."
