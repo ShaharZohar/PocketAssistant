@@ -316,21 +316,43 @@ class AssistantViewModel @JvmOverloads constructor(
         }
     }
 
-    fun createNewSession(title: String = "New Chat", voiceManager: VoiceManager? = null) {
+    fun createNewSession(
+        title: String = "New Chat",
+        voiceManager: VoiceManager? = null,
+        targetMode: AssistantMode = _mode.value
+    ) {
         cancelCurrentTask(voiceManager)
         val newSession = ChatSession(
             title = title,
-            mode = _mode.value,
+            mode = targetMode,
             messages = emptyList(),
             chatHistory = emptyList()
         )
         _currentSessionId.value = newSession.id
         _messages.value = emptyList()
         chatHistory.clear()
+        _mode.value = targetMode
+        _avatarEngineMode.value = if (targetMode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
         _avatarLastSpoken.value = ""
         viewModelScope.launch {
             _sessions.value = chatSessionRepository.saveOrUpdateSession(newSession)
         }
+    }
+
+    fun ensureModeSession(targetMode: AssistantMode, voiceManager: VoiceManager? = null) {
+        val currentSession = _sessions.value.find { it.id == _currentSessionId.value }
+        if (currentSession != null && currentSession.mode == targetMode) {
+            setMode(targetMode)
+            return
+        }
+        val matchingSession = _sessions.value.firstOrNull { it.mode == targetMode }
+        if (matchingSession != null) {
+            switchSession(matchingSession.id, voiceManager)
+        } else {
+            val defaultTitle = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude Session" else "New Chat"
+            createNewSession(defaultTitle, voiceManager, targetMode = targetMode)
+        }
+        setMode(targetMode)
     }
 
     fun switchSession(sessionId: String, voiceManager: VoiceManager? = null) {
@@ -368,7 +390,9 @@ class AssistantViewModel @JvmOverloads constructor(
                     _mode.value = next.mode
                     _avatarEngineMode.value = if (next.mode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
                 } else {
-                    createNewSession("New Chat")
+                    _currentSessionId.value = ""
+                    _messages.value = emptyList()
+                    chatHistory.clear()
                 }
             }
         }
@@ -388,7 +412,9 @@ class AssistantViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             chatSessionRepository.clearAllSessions()
             _sessions.value = emptyList()
-            createNewSession("New Chat")
+            _currentSessionId.value = ""
+            _messages.value = emptyList()
+            chatHistory.clear()
         }
     }
 

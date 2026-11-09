@@ -6,45 +6,72 @@ This file acts as the asynchronous communication bridge between your **Local Oll
 
 ## Current Status: [IDLE | PENDING_REVIEW | NEEDS_REVISION | APPROVED]
 **Status:** `APPROVED`  
-**Target Files:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantViewModel.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`, `pocket-assistant/app/src/test/kotlin/com/example/pocketassistant/ui/AssistantViewModelTest.kt`  
+**Target Files:** `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/MainActivity.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantScreen.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AssistantViewModel.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/AvatarScreen.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/ChatSessionsScreen.kt`, `pocket-assistant/app/src/main/kotlin/com/example/pocketassistant/ui/ClaudeControllerDialog.kt`  
 **Acting Model:** `qwen2.5:7b` + `Gemini Senior Reviewer`  
-**Iteration:** 9  
+**Iteration:** 10  
 
 ---
 
 ## 1. Task Requirements
 The user requested:
-> "I still see in a claude code message some subagents info and skills... all of this info should be there, but in span/collapse way. so the user will see the result bottom line"
+> "no need of the quick actions tests/build apk/etc... remove the buttons and the remote host quick actions in the settings.
+> the buttons of extended thinking budget doesnt look good. 
+> the subagents & skills collaps hight looks strange, it should be content wrapping.
+> in sessions, when clicking delete/clear it should be remove the chat session completely from the list. 
+> in sessions, the seach tab tint/text is cutted.
+> remove the tabs Chat / claude code completely (from the chat and from the avatar) - instead, add a tab - Controller which is basically a chat session for cload code only. so we will have chats for ollama models only and chats for claude code only (controller tab)
+> Change tab name from AI Avatar to "Zull"
+> All boxes corners should be smaller."
 
 Key Objectives:
-1. **Preserve All Details**: Subagent executions (`🤖`), skill invocations (`🧩`), and tool calls (`🛠️`) must be retained and structured.
-2. **Span / Collapse UI**: Encapsulate all subagents, skills, and tools into a collapsible section (`ClaudeSubagentsSkillsSection`), collapsed by default with a compact summary pill (`🤖 Subagents & Skills (X items) [Show Details ▼]`).
-3. **Clean Bottom-Line Response**: Ensure `content` shown prominently to the user is 100% pure final response/action, stripped of raw execution prefixes and intermediate status dumps.
+1. **Remove Quick Actions**: Remove tests/build apk/diff/continue buttons from the UI bar and remote host quick actions from settings.
+2. **Redesign Thinking Budget**: Clean 2-row layout with smaller corners and monospace explanations.
+3. **Fix Subagents & Skills Collapsed Height**: Enforce tight content-wrapping (`wrapContentHeight()`) and compact padding.
+4. **Complete Session Deletion**: `deleteSession` and `clearAllSessions` permanently remove sessions without leaving ghost entries or auto-creating replacements on deletion.
+5. **Fix Search Bar Clipping**: Replace clipped `TextField` with vertically centered `BasicTextField`.
+6. **Dedicated Controller Tab**:
+   - Tab 0: Chat (Ollama models only)
+   - Tab 1: Controller (Claude Code only with CLI bar)
+   - Tab 2: Zull (Renamed from "AI Avatar")
+   - Tab 3: Sessions
+7. **Smaller Box Corners**: Uniformly reduce card/surface/bubble corner radii to 6dp - 8dp.
 
 ---
 
 ## 2. Local Ollama Proposed Implementation
-Drafted by `qwen2.5:7b` via `ollama_chat`:
-- Added `SubagentStep(type, name, description)` data model.
-- Proposed `cleanBottomLineContent` text cleaner.
-- Proposed collapsible `ClaudeSubagentsSkillsSection` component with expand/collapse toggle.
+Drafted via local `qwen2.5:7b`:
+- Streamlined `ClaudeControllerDialog` layout for thinking budget.
+- Refactored `ChatSessionsScreen` search field with `BasicTextField`.
+- Updated navigation schema and bottom bar items in `MainActivity`.
 
 ---
 
 ## 3. Gemini Senior Review & Refinements Applied
 *   **Status**: `APPROVED`
-*   **Architecture & Data Safety**:
-    - Added `SubagentStep` with `@Serializable` and added `subagentSteps: List<SubagentStep> = emptyList()` to `DisplayMessage`, ensuring backward-compatible JSON serialization.
-    - Updated `AssistantViewModel`'s Claude event collector:
-      - Tools (`tool_use`) are classified into `skill`, `subagent`, or `tool`.
-      - Subagents (`subagent`) are captured with agent name and task description.
-      - Stopped dumping raw `🛠️ [...]` and `🤖 [...]` strings into `claudeOutput`.
-      - Implemented `parseStepsAndCleanContent(rawContent, currentSteps)` to extract any streamed or legacy markers from `content` and return pure bottom-line text.
-    - Updated `ClaudeSubagentsSkillsSection` in Compose:
-      - Collapsed by default taking minimal vertical space with a summary badge (`X subagents, Y skills`) and latest step preview.
-      - Expanded view is vertically scrollable up to `maxHeight = 240.dp` with badges for `🧩 SKILL`, `🤖 AGENT`, and `🛠️ TOOL`.
+*   **Architecture & Visual Polish**:
+    - `ClaudeControllerDialog.kt`:
+      - Thinking budget converted to 2 structured rows (`Off`, `2K Fast`, `8K Deep` / `16K Ultra`, `32K Max`) with helper caption.
+      - Removed remote host quick actions.
+      - Scaled dialog and item corners to 6dp/8dp.
+    - `ChatSessionsScreen.kt`:
+      - Replaced `TextField` with `BasicTextField` ensuring 0% vertical clipping.
+      - Scaled corners to 8dp cards, 4dp badges.
+      - Updated session badges to "Controller" (emerald) and "Chat" (purple).
+    - `AssistantScreen.kt`:
+      - Added `isControllerMode` flag: displays `⚡ Claude Controller` title with CLI bar in Controller mode, and `💬 Chat` with Ollama dropdown in Chat mode.
+      - Removed `EngineSelectorTabs`.
+      - Reduced bubble and input corners to 8dp.
+      - Tightened `ClaudeSubagentsSkillsSection` and `ClaudeThinkingSection` with `wrapContentHeight()`.
+    - `AvatarScreen.kt`:
+      - Removed `EngineSelectorTabs`.
+      - Scaled card and surface corners to 6dp/8dp.
+    - `AssistantViewModel.kt`:
+      - `deleteSession` & `clearAllSessions` cleanly wipe sessions without ghost creation.
+      - `ensureModeSession` handles automatic tab-mode session management.
+    - `MainActivity.kt`:
+      - 4-tab bottom navigation: Chat, Controller, Zull, Sessions.
+      - Wired `ensureModeSession` on tab selection.
 *   **Verification**:
-    - `AssistantViewModelTest.kt` passes with 100% success on serialization roundtrips and text extraction.
-    - `./gradlew testDebugUnitTest` passed cleanly.
-    - `./gradlew assembleDebug` built successfully.
-    - Deployed and installed APK onto paired mobile device `100.117.128.74` with `Success`.
+    - Unit tests (`./gradlew testDebugUnitTest`) passed 100%.
+    - APK assembled cleanly (`./gradlew assembleDebug`).
+    - Streamed and launched on Android device/emulator.

@@ -53,7 +53,8 @@ import com.example.pocketassistant.voice.VoiceManager
 fun AssistantScreen(
     viewModel: AssistantViewModel,
     voiceManager: VoiceManager,
-    isLandscape: Boolean = false
+    isLandscape: Boolean = false,
+    isControllerMode: Boolean = false
 ) {
     val messages by viewModel.messages.collectAsState()
     val isProcessing by viewModel.isProcessing.collectAsState()
@@ -130,10 +131,10 @@ fun AssistantScreen(
         ) {
             // App Title above buttons
             Text(
-                "Zull Assistant",
+                text = if (isControllerMode) "⚡ Claude Controller" else "💬 Chat",
                 fontSize = if (isLandscape) 15.sp else 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = if (isControllerMode) Color(0xFF00FF7F) else Color.White,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = if (isLandscape) 1.dp else 2.dp)
@@ -214,29 +215,29 @@ fun AssistantScreen(
                     }
                 }
             }
-            // Mode Selector Capsule Tabs
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                EngineSelectorTabs(
-                    currentMode = currentMode,
-                    onSelectMode = { viewModel.setMode(it) }
-                )
-            }
 
-            // Claude Code CLI Remote Controller Deck (when in Claude Code mode)
-            if (currentMode == AssistantMode.CLAUDE_CODE) {
+            // Toolbar Header: Claude Controller Bar or Ollama Model Selector
+            if (isControllerMode) {
                 ClaudeControllerBar(
                     config = claudeConfig,
-                    onOpenController = { showClaudeControllerDialog = true },
-                    onExecuteQuickAction = { prompt ->
-                        viewModel.executeClaudeQuickAction(prompt, voiceManager)
-                    }
+                    onOpenController = { showClaudeControllerDialog = true }
                 )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ModelSelectorDropdown(
+                        selectedModel = selectedOllamaModel,
+                        availableModels = availableOllamaModels,
+                        isSyncing = isSyncingModels,
+                        onSelectModel = { viewModel.setOllamaModel(it) },
+                        onSync = { viewModel.syncOllamaModels() }
+                    )
+                }
             }
 
                 // Chat Feed with distinct styling
@@ -405,14 +406,19 @@ fun AssistantScreen(
                                     IconButton(
                                         onClick = {
                                             if (textInput.isNotBlank()) {
+                                                if (isControllerMode) {
+                                                    viewModel.setMode(AssistantMode.CLAUDE_CODE)
+                                                } else {
+                                                    viewModel.setMode(AssistantMode.OLLAMA_CHAT)
+                                                }
                                                 viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
                                                 textInput = ""
                                             }
                                         },
                                         enabled = textInput.isNotBlank(),
                                         colors = IconButtonDefaults.iconButtonColors(
-                                            containerColor = Color(0xFF7C4DFF),
-                                            contentColor = Color.White,
+                                            containerColor = if (isControllerMode) Color(0xFF00FF7F) else Color(0xFF7C4DFF),
+                                            contentColor = if (isControllerMode) Color(0xFF0A1412) else Color.White,
                                             disabledContainerColor = Color(0x22FFFFFF),
                                             disabledContentColor = Color(0x44FFFFFF)
                                         ),
@@ -436,12 +442,12 @@ fun AssistantScreen(
                                 .fillMaxWidth()
                                 .background(
                                     color = Color(0x22FFFFFF),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(8.dp)
                                 )
                                 .border(
                                     width = 1.dp,
                                     color = Color(0x33FFFFFF),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(8.dp)
                                 ),
                             maxLines = 3,
                             textStyle = TextStyle(
@@ -517,9 +523,6 @@ fun AssistantScreen(
         ClaudeControllerDialog(
             config = claudeConfig,
             onUpdateConfig = { viewModel.updateClaudeConfig(it) },
-            onExecuteQuickAction = { prompt ->
-                viewModel.executeClaudeQuickAction(prompt, voiceManager)
-            },
             onDismiss = { showClaudeControllerDialog = false }
         )
     }
@@ -532,26 +535,25 @@ fun AssistantScreen(
 fun ClaudeControllerBar(
     config: com.example.pocketassistant.data.ClaudeControllerConfig,
     onOpenController: () -> Unit,
-    onExecuteQuickAction: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Surface(
+        color = Color(0xFF142B24),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.5f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .clickable { onOpenController() }
     ) {
-        // Main controller trigger capsule
-        Surface(
-            color = Color(0xFF142B24),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.5f)),
-            modifier = Modifier.clickable { onOpenController() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = "Claude CLI Controller",
@@ -573,7 +575,7 @@ fun ClaudeControllerBar(
                 Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = Color(0x3300FF7F),
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
                         text = config.displayPermissionMode,
@@ -586,7 +588,7 @@ fun ClaudeControllerBar(
                 Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = Color(0x22FFFFFF),
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
                         text = "Think: ${config.displayThinking}",
@@ -595,58 +597,22 @@ fun ClaudeControllerBar(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("⚙️", fontSize = 10.sp)
+            }
+
+            Surface(
+                color = Color(0x2200FF7F),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(0.6.dp, Color(0x6600FF7F))
+            ) {
+                Text(
+                    text = "Config ⚙️",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF00FF7F),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
         }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Horizontal Quick Action Chips Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            QuickActionPill("🧪 Tests") {
-                onExecuteQuickAction("cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon")
-            }
-            QuickActionPill("🔨 Build APK") {
-                onExecuteQuickAction("cd pocket-assistant && ./gradlew assembleDebug --no-daemon")
-            }
-            QuickActionPill("🔍 Git Diff") {
-                onExecuteQuickAction("git status -s && git diff --stat")
-            }
-            QuickActionPill("📋 Env Check") {
-                onExecuteQuickAction("bash scripts/check-environment.sh")
-            }
-            QuickActionPill("🔄 Continue") {
-                onExecuteQuickAction("Continue the previous task.")
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickActionPill(
-    label: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = Color(0x1A00FF7F),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(0.8.dp, Color(0x4400FF7F)),
-        modifier = Modifier.clickable { onClick() }
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color(0xFF00FF7F),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
     }
 }
 
@@ -678,7 +644,7 @@ fun MessageBubble(
             )
             Surface(
                 color = Color(0xFF6200EE),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(8.dp),
                 tonalElevation = 2.dp,
                 modifier = Modifier.widthIn(max = 300.dp)
             ) {
@@ -709,7 +675,7 @@ fun MessageBubble(
 
             Surface(
                 color = Color(0xFF0E1A18),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(
                     width = if (isExecuting) 1.5.dp else 1.2.dp,
                     color = if (isExecuting) Color(0xFF00FF7F).copy(alpha = pulseAlpha) else Color(0xFF00FF7F).copy(alpha = 0.5f)
@@ -991,7 +957,7 @@ fun MessageBubble(
             // Chat Message Card
             Surface(
                 color = Color(0x331C1445),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.2.dp, Color(0x557C4DFF)),
                 tonalElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
@@ -1074,18 +1040,20 @@ fun ClaudeThinkingSection(
 
     Surface(
         color = Color(0xFF10221E),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, Color(0xFF1E3D35)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .wrapContentHeight()
+            .padding(horizontal = 14.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable { isExpanded = !isExpanded }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .wrapContentHeight()
+                .padding(horizontal = 10.dp, vertical = 5.dp)
                 .animateContentSize()
         ) {
             Row(
@@ -1107,7 +1075,7 @@ fun ClaudeThinkingSection(
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         color = Color(0x3300FF7F),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
                             text = "$wordCount words",
@@ -1122,7 +1090,7 @@ fun ClaudeThinkingSection(
 
                 Surface(
                     color = Color(0x1A00FF7F),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(0.6.dp, Color(0x4400FF7F))
                 ) {
                     Text(
@@ -1219,18 +1187,20 @@ fun ClaudeSubagentsSkillsSection(
 
     Surface(
         color = Color(0xFF10221E),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, Color(0xFF1E3D35)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .wrapContentHeight()
+            .padding(horizontal = 14.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable { isExpanded = !isExpanded }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .wrapContentHeight()
+                .padding(horizontal = 10.dp, vertical = 5.dp)
                 .animateContentSize()
         ) {
             Row(
@@ -1252,7 +1222,7 @@ fun ClaudeSubagentsSkillsSection(
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         color = Color(0x3300E5FF),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
                             text = summaryText,
@@ -1267,7 +1237,7 @@ fun ClaudeSubagentsSkillsSection(
 
                 Surface(
                     color = Color(0x1A00E5FF),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(0.6.dp, Color(0x4400E5FF))
                 ) {
                     Text(
@@ -1312,7 +1282,7 @@ fun ClaudeSubagentsSkillsSection(
                     steps.forEach { step ->
                         Surface(
                             color = Color(0xFF0A1815),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(0.6.dp, Color(0xFF1E3D35)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1414,7 +1384,7 @@ fun ThinkingLoaderCard(
 
     Surface(
         color = cardColor,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.2.dp, accentColor.copy(alpha = alpha)),
         modifier = Modifier.fillMaxWidth()
     ) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubble
@@ -24,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,7 +111,7 @@ fun ChatSessionsScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = Color(0x3300E5FF),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, Color(0x5500E5FF))
                     ) {
                         Text(
@@ -130,7 +133,7 @@ fun ChatSessionsScreen(
                             contentColor = Color(0xFF00E5FF)
                         ),
                         border = BorderStroke(1.dp, Color(0xFF00E5FF)),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
@@ -168,19 +171,19 @@ fun ChatSessionsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Search Bar
+            // Search Bar (Clean BasicTextField with no vertical clipping)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .height(42.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = Color(0x22FFFFFF),
                 border = BorderStroke(1.dp, Color(0x33FFFFFF))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -190,26 +193,28 @@ fun ChatSessionsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    TextField(
+                    BasicTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                "Search sessions by title or text...",
-                                color = Color(0x66FFFFFF),
-                                fontSize = 13.sp
-                            )
-                        },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        textStyle = TextStyle(
+                            color = Color.White,
+                            fontSize = 13.5.sp
+                        ),
+                        cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        "Search sessions by title or text...",
+                                        color = Color(0x66FFFFFF),
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
                     )
                     if (searchQuery.isNotEmpty()) {
                         IconButton(
@@ -277,7 +282,7 @@ fun ChatSessionsScreen(
                                 containerColor = Color(0xFF00E5FF),
                                 contentColor = Color(0xFF090714)
                             ),
-                            shape = RoundedCornerShape(20.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -307,7 +312,7 @@ fun ChatSessionsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectSession(session.id) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isCurrent) Color(0x2E00E5FF) else Color(0x18FFFFFF)
                             ),
@@ -365,12 +370,12 @@ fun ChatSessionsScreen(
                                     ) {
                                         val isClaude = session.mode == AssistantMode.CLAUDE_CODE
                                         Surface(
-                                            color = if (isClaude) Color(0x33FF9800) else Color(0x339C27B0),
+                                            color = if (isClaude) Color(0x3300FF7F) else Color(0x337C4DFF),
                                             shape = RoundedCornerShape(4.dp)
                                         ) {
                                             Text(
-                                                text = if (isClaude) "Claude Code" else "Chat",
-                                                color = if (isClaude) Color(0xFFFFB74D) else Color(0xFFCE93D8),
+                                                text = if (isClaude) "Controller" else "Chat",
+                                                color = if (isClaude) Color(0xFF00FF7F) else Color(0xFFB388FF),
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -502,7 +507,8 @@ fun ChatSessionsScreen(
                     Text("Cancel", color = Color(0x88FFFFFF))
                 }
             },
-            containerColor = Color(0xFF1B1438)
+            containerColor = Color(0xFF1B1438),
+            shape = RoundedCornerShape(8.dp)
         )
     }
 
@@ -536,7 +542,8 @@ fun ChatSessionsScreen(
                     Text("Cancel", color = Color(0x88FFFFFF))
                 }
             },
-            containerColor = Color(0xFF1B1438)
+            containerColor = Color(0xFF1B1438),
+            shape = RoundedCornerShape(8.dp)
         )
     }
 
@@ -569,7 +576,8 @@ fun ChatSessionsScreen(
                     Text("Cancel", color = Color(0x88FFFFFF))
                 }
             },
-            containerColor = Color(0xFF1B1438)
+            containerColor = Color(0xFF1B1438),
+            shape = RoundedCornerShape(8.dp)
         )
     }
 }

@@ -161,12 +161,6 @@ fun AvatarScreen(
                         )
                     }
 
-                    // Combined Center Tabs
-                    EngineSelectorTabs(
-                        currentMode = currentMode,
-                        onSelectMode = { viewModel.setMode(it) }
-                    )
-
                     // Right Action Buttons
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -175,7 +169,7 @@ fun AvatarScreen(
                         // Sneak-Peek Chat Button
                         Surface(
                             color = if (showChatPeek) Color(0xFF7C4DFF) else Color(0x2AFFFFFF),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, if (showChatPeek) Color(0xFF00E5FF) else Color(0x33FFFFFF)),
                             modifier = Modifier.clickable { showChatPeek = !showChatPeek }
                         ) {
@@ -292,7 +286,7 @@ fun AvatarScreen(
                 ) {
                     Surface(
                         color = if (currentMode == AssistantMode.CLAUDE_CODE) Color(0xFF142B24) else Color(0x33FFFFFF),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(8.dp),
                         border = if (currentMode == AssistantMode.CLAUDE_CODE) BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.6f)) else null,
                         tonalElevation = 2.dp,
                         modifier = Modifier.clickable {
@@ -392,20 +386,6 @@ fun AvatarScreen(
                         }
                     }
                 }
-
-                // PORTRAIT ENGINE SELECTOR TABS
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    EngineSelectorTabs(
-                        currentMode = currentMode,
-                        onSelectMode = { viewModel.setMode(it) }
-                    )
-                }
             }
 
             // Scrollable Avatar Body
@@ -423,7 +403,7 @@ fun AvatarScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     color = Color(0x29FF5252),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, Color(0x55FF5252)),
                     modifier = Modifier.clickable { showAlertsList = !showAlertsList }
                 ) {
@@ -456,7 +436,7 @@ fun AvatarScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = Color(0x1F000000),
                         border = BorderStroke(1.dp, Color(0x33FF5252))
                     ) {
@@ -587,7 +567,7 @@ fun AvatarScreen(
                         .fillMaxWidth()
                         .heightIn(min = if (isLandscape) 40.dp else 60.dp, max = if (isLandscape) 90.dp else 160.dp)
                         .padding(horizontal = if (isLandscape) 4.dp else 8.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = if (isProcessing) Color(0x33101820) else Color(0x22FFFFFF),
                     border = BorderStroke(
                         width = if (isProcessing) 1.5.dp else 1.dp,
@@ -793,9 +773,6 @@ fun AvatarScreen(
         ClaudeControllerDialog(
             config = claudeConfig,
             onUpdateConfig = { viewModel.updateClaudeConfig(it) },
-            onExecuteQuickAction = { prompt ->
-                viewModel.executeClaudeQuickAction(prompt, voiceManager)
-            },
             onDismiss = { showClaudeControllerDialog = false }
         )
     }

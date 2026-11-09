@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,7 +30,6 @@ import com.example.pocketassistant.data.ClaudeControllerConfig
 fun ClaudeControllerDialog(
     config: ClaudeControllerConfig,
     onUpdateConfig: (ClaudeControllerConfig) -> Unit,
-    onExecuteQuickAction: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var tempModel by remember(config.model) { mutableStateOf(config.model) }
@@ -66,7 +66,7 @@ fun ClaudeControllerDialog(
             onDismiss()
         },
         containerColor = Color(0xFF0A1412),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -142,7 +142,7 @@ fun ClaudeControllerDialog(
                     val isSelected = tempModel == modelId
                     Surface(
                         color = if (isSelected) Color(0xFF142B24) else Color(0x1AFFFFFF),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(
                             1.dp,
                             if (isSelected) Color(0xFF00FF7F) else Color(0x22FFFFFF)
@@ -207,7 +207,7 @@ fun ClaudeControllerDialog(
                     val isSelected = tempPermMode == modeId
                     Surface(
                         color = if (isSelected) Color(0xFF142B24) else Color(0x1AFFFFFF),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(
                             1.dp,
                             if (isSelected) Color(0xFF00FF7F) else Color(0x22FFFFFF)
@@ -262,45 +262,92 @@ fun ClaudeControllerDialog(
                 SectionTitle("💭 Extended Thinking Budget")
                 Spacer(modifier = Modifier.height(6.dp))
 
-                val thinkingPresets = listOf(
+                val thinkingPresetsRow1 = listOf(
                     Pair(0, "Off (0)"),
-                    Pair(2048, "2K"),
-                    Pair(8000, "8K (Deep)"),
-                    Pair(16000, "16K (Ultra)"),
-                    Pair(32000, "32K (Max)")
+                    Pair(2048, "2K Fast"),
+                    Pair(8000, "8K Deep")
+                )
+                val thinkingPresetsRow2 = listOf(
+                    Pair(16000, "16K Ultra"),
+                    Pair(32000, "32K Max")
                 )
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    thinkingPresets.forEach { (tokens, label) ->
-                        val isSelected = tempThinkingTokens == tokens
-                        Surface(
-                            color = if (isSelected) Color(0xFF00FF7F) else Color(0x1AFFFFFF),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) Color(0xFF00FF7F) else Color(0x33FFFFFF)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { tempThinkingTokens = tokens }
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        thinkingPresetsRow1.forEach { (tokens, label) ->
+                            val isSelected = tempThinkingTokens == tokens
+                            Surface(
+                                color = if (isSelected) Color(0xFF00FF7F) else Color(0xFF142B24),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) Color(0xFF00FF7F) else Color(0x3300FF7F)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { tempThinkingTokens = tokens }
                             ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Color(0xFF0A1412) else Color.White
-                                )
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color(0xFF0A1412) else Color(0xFFC0E0D8)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        thinkingPresetsRow2.forEach { (tokens, label) ->
+                            val isSelected = tempThinkingTokens == tokens
+                            Surface(
+                                color = if (isSelected) Color(0xFF00FF7F) else Color(0xFF142B24),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) Color(0xFF00FF7F) else Color(0x3300FF7F)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { tempThinkingTokens = tokens }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color(0xFF0A1412) else Color(0xFFC0E0D8)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (tempThinkingTokens == 0) "Thinking budget off (faster execution)" else "Claude will reason up to $tempThinkingTokens tokens before responding",
+                    fontSize = 10.5.sp,
+                    color = Color(0x8880CBC4),
+                    fontFamily = FontFamily.Monospace
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = Color(0x2200FF7F))
@@ -312,7 +359,7 @@ fun ClaudeControllerDialog(
 
                 Surface(
                     color = Color(0x1AFFFFFF),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     border = BorderStroke(1.dp, Color(0x22FFFFFF)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -376,7 +423,7 @@ fun ClaudeControllerDialog(
                                 val isSelected = tempRolePresetId == presetId
                                 Surface(
                                     color = if (isSelected) Color(0xFF142B24) else Color(0x1AFFFFFF),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     border = BorderStroke(
                                         1.dp,
                                         if (isSelected) Color(0xFF00FF7F) else Color(0x22FFFFFF)
@@ -443,7 +490,7 @@ fun ClaudeControllerDialog(
                         val isSelected = tempWorkspaceSubpath == subpath
                         Surface(
                             color = if (isSelected) Color(0xFF142B24) else Color(0x1AFFFFFF),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(
                                 1.dp,
                                 if (isSelected) Color(0xFF00FF7F) else Color(0x22FFFFFF)
@@ -468,56 +515,6 @@ fun ClaudeControllerDialog(
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = Color(0x2200FF7F))
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Section 7: One-Tap Quick Actions
-                SectionTitle("⚡ Remote Host Quick Actions")
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "One-tap terminal execution for common out-of-office tasks:",
-                    fontSize = 11.sp,
-                    color = Color(0x88FFFFFF)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val quickActions = listOf(
-                    Pair("🧪 Run Unit Tests", "cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon"),
-                    Pair("🔨 Build Debug APK", "cd pocket-assistant && ./gradlew assembleDebug --no-daemon"),
-                    Pair("🔍 Git Status & Diff", "git status -s && git diff --stat"),
-                    Pair("📋 Environment Health", "bash scripts/check-environment.sh"),
-                    Pair("🔄 Continue Task", "Continue the previous task and report results.")
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickActions.forEach { (btnLabel, prompt) ->
-                        Button(
-                            onClick = {
-                                applyChanges()
-                                onExecuteQuickAction(prompt)
-                                onDismiss()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF142B24),
-                                contentColor = Color(0xFF00FF7F)
-                            ),
-                            border = BorderStroke(1.dp, Color(0x4400FF7F)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(btnLabel, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                                Text("Execute ➔", fontSize = 11.sp, color = Color(0xAA00FF7F))
-                            }
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
@@ -530,7 +527,7 @@ fun ClaudeControllerDialog(
                     containerColor = Color(0xFF00FF7F),
                     contentColor = Color(0xFF0A1412)
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(6.dp)
             ) {
                 Text("Apply & Save", fontWeight = FontWeight.Bold)
             }

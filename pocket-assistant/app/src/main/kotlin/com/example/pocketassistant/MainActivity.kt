@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import com.example.pocketassistant.ui.AssistantMode
 import com.example.pocketassistant.ui.AssistantScreen
 import com.example.pocketassistant.ui.AssistantViewModel
 import com.example.pocketassistant.ui.AvatarScreen
@@ -110,7 +112,10 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     NavigationBarItem(
                                         selected = selectedTab == 0,
-                                        onClick = { selectedTab = 0 },
+                                        onClick = {
+                                            selectedTab = 0
+                                            viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
+                                        },
                                         icon = {
                                             Icon(
                                                 Icons.Default.ChatBubble,
@@ -135,19 +140,47 @@ class MainActivity : ComponentActivity() {
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 1,
-                                        onClick = { selectedTab = 1 },
+                                        onClick = {
+                                            selectedTab = 1
+                                            viewModel.ensureModeSession(AssistantMode.CLAUDE_CODE, voiceManager)
+                                        },
                                         icon = {
                                             Icon(
-                                                Icons.Default.AutoAwesome,
-                                                contentDescription = "AI Avatar",
+                                                Icons.Default.Terminal,
+                                                contentDescription = "Controller",
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         label = {
                                             Text(
-                                                "AI Avatar",
+                                                "Controller",
                                                 fontSize = 11.sp,
                                                 fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00FF7F),
+                                            selectedTextColor = Color(0xFF00FF7F),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00FF7F)
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 2,
+                                        onClick = { selectedTab = 2 },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.AutoAwesome,
+                                                contentDescription = "Zull",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "Zull",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -159,8 +192,8 @@ class MainActivity : ComponentActivity() {
                                         )
                                     )
                                     NavigationBarItem(
-                                        selected = selectedTab == 2,
-                                        onClick = { selectedTab = 2 },
+                                        selected = selectedTab == 3,
+                                        onClick = { selectedTab = 3 },
                                         icon = {
                                             Icon(
                                                 Icons.Default.Forum,
@@ -172,7 +205,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 "Sessions",
                                                 fontSize = 11.sp,
-                                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
+                                                fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -194,21 +227,21 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding)
                     ) {
                         if (isLandscape) {
-                            if (selectedTab == 2) {
+                            if (selectedTab == 3) {
                                 ChatSessionsScreen(
                                     viewModel = viewModel,
                                     onSelectSession = { sessionId ->
                                         viewModel.switchSession(sessionId, voiceManager)
-                                        selectedTab = 0
+                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 1 else 0
                                     },
                                     onNewChat = {
-                                        viewModel.createNewSession("New Chat", voiceManager)
+                                        viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)
                                         selectedTab = 0
                                     },
                                     isLandscape = true
                                 )
                             } else {
-                                // Full-screen AI Avatar with Chat Peek button in landscape
+                                // Full-screen Zull Avatar with Chat Peek button in landscape
                                 AvatarScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
@@ -220,21 +253,28 @@ class MainActivity : ComponentActivity() {
                                 0 -> AssistantScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
-                                    isLandscape = false
+                                    isLandscape = false,
+                                    isControllerMode = false
                                 )
-                                1 -> AvatarScreen(
+                                1 -> AssistantScreen(
+                                    viewModel = viewModel,
+                                    voiceManager = voiceManager,
+                                    isLandscape = false,
+                                    isControllerMode = true
+                                )
+                                2 -> AvatarScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
                                     isLandscape = false
                                 )
-                                2 -> ChatSessionsScreen(
+                                3 -> ChatSessionsScreen(
                                     viewModel = viewModel,
                                     onSelectSession = { sessionId ->
                                         viewModel.switchSession(sessionId, voiceManager)
-                                        selectedTab = 0
+                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 1 else 0
                                     },
                                     onNewChat = {
-                                        viewModel.createNewSession("New Chat", voiceManager)
+                                        viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)
                                         selectedTab = 0
                                     },
                                     isLandscape = false
