@@ -78,7 +78,6 @@ fun AvatarScreen(
     val activeAgent by viewModel.activeAgentTag.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
     val currentMode by viewModel.mode.collectAsState()
-    val claudeConfig by viewModel.claudeConfig.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
     val availableOllamaModels by viewModel.availableOllamaModels.collectAsState()
@@ -90,14 +89,17 @@ fun AvatarScreen(
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
-    var showClaudeControllerDialog by remember { mutableStateOf(false) }
     var showAlertsList by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showChatPeek by remember { mutableStateOf(false) }
     var showProcessGraphDialog by remember { mutableStateOf(false) }
 
-    var isWalkieTalkieActive by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
+
+    // Ensure Zull assistant operates strictly with Ollama models
+    LaunchedEffect(Unit) {
+        viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
+    }
 
     // In AI Avatar: when voice recognition ends, auto-submit with isVoiceInput = true
     DisposableEffect(voiceManager) {
@@ -276,7 +278,7 @@ fun AvatarScreen(
                     }
                 }
             } else {
-                // PORTRAIT TOP BAR: Pill & Controls
+                // PORTRAIT TOP BAR: Ollama Model Selector & Action Controls
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -284,40 +286,16 @@ fun AvatarScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = if (currentMode == AssistantMode.CLAUDE_CODE) Color(0xFF142B24) else Color(0x33FFFFFF),
-                        shape = RoundedCornerShape(8.dp),
-                        border = if (currentMode == AssistantMode.CLAUDE_CODE) BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.6f)) else null,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.clickable {
-                            if (currentMode == AssistantMode.CLAUDE_CODE) {
-                                showClaudeControllerDialog = true
-                            } else {
-                                showHealthDialog = true
-                            }
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (currentMode == AssistantMode.CLAUDE_CODE) Color(0xFF00FF7F) else Color(0xFF7C4DFF)
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isProcessing) "⚡ Executing: $activeAgent" else if (currentMode == AssistantMode.CLAUDE_CODE) "⚡ Claude [${claudeConfig.modelShortName} • ${claudeConfig.displayPermissionMode}]" else "💬 Chat Mode",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
+                    ModelSelectorDropdown(
+                        selectedModel = selectedOllamaModel,
+                        availableModels = availableOllamaModels,
+                        isSyncing = isSyncingModels,
+                        onSelectModel = { viewModel.setOllamaModel(it) },
+                        onSync = { viewModel.syncOllamaModels() },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
@@ -342,7 +320,7 @@ fun AvatarScreen(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Check Services Status",
-                                tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
+                                tint = if (serviceHealth.ollamaOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
                             )
                         }
 
@@ -478,7 +456,7 @@ fun AvatarScreen(
 
             Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
-            // The Glowing AI Avatar Orb (Supports Tap & Walkie-Talkie Long Press)
+            // The Glowing Zull Avatar Orb (Supports Tap & Long Press to listen)
             Box(
                 modifier = Modifier
                     .size(if (isLandscape) 130.dp else 200.dp)
@@ -490,7 +468,6 @@ fun AvatarScreen(
                                     delay(300)
                                     if (!isProcessing && !isSpeaking && !voiceManager.isListening.value) {
                                         isLongPress = true
-                                        isWalkieTalkieActive = true
                                         voiceManager.startListening(inactivityTimeoutMillis = 0)
                                     }
                                 }
@@ -498,8 +475,7 @@ fun AvatarScreen(
                                 val released = tryAwaitRelease()
                                 longPressJob.cancel()
 
-                                if (isLongPress || isWalkieTalkieActive) {
-                                    isWalkieTalkieActive = false
+                                if (isLongPress) {
                                     if (released) {
                                         if (voiceManager.isListening.value) {
                                             voiceManager.finishListeningSession()
@@ -524,7 +500,7 @@ fun AvatarScreen(
                 FuturisticAvatarOrb(
                     state = effectiveState,
                     emotion = avatarEmotion,
-                    isClaude = currentMode == AssistantMode.CLAUDE_CODE || activeAgent == "Claude",
+                    isClaude = false,
                     rmsLevel = rmsLevel
                 )
             }
@@ -532,17 +508,15 @@ fun AvatarScreen(
             // State Title
             Text(
                 text = when {
-                    isWalkieTalkieActive -> "📻 Walkie-Talkie Active • Speak while holding, release to send"
                     effectiveState == AvatarVisualState.LISTENING -> {
-                        if (spokenText.isBlank()) "Listening... (Tap face to send)"
+                        if (spokenText.isBlank()) "Listening..."
                         else "Listening: \"$spokenText\""
                     }
-                    effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI Engine..." }
-                    effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)... (Tap face to stop)"
-                    else -> "Tap or hold face to speak"
+                    effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI..." }
+                    effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
+                    else -> "Ready"
                 },
                 color = when {
-                    isWalkieTalkieActive -> Color(0xFFFF5252)
                     effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
                     effectiveState == AvatarVisualState.THINKING -> Color(0xFF00E5FF)
                     effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
@@ -555,8 +529,7 @@ fun AvatarScreen(
             )
 
             // Holographic Speech Bubble Card (Always clean, no raw errors)
-            val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || activeAgent == "Claude"
-            val accentColor = if (isClaudeActive) Color(0xFF00FF7F) else Color(0xFF00E5FF)
+            val accentColor = Color(0xFF00E5FF)
             val showSpeechBubble = isProcessing || (spokenText.isNotBlank() && isListening) || lastSpokenText.isNotBlank()
 
             if (showSpeechBubble) {
@@ -604,12 +577,12 @@ fun AvatarScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = thinkingStatus.ifBlank { if (isClaudeActive) "⚡ Claude is executing command..." else "Consulting AI..." },
+                                    text = thinkingStatus.ifBlank { "Consulting AI..." },
                                     color = accentColor,
                                     fontSize = if (isLandscape) 12.sp else 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
-                                    fontFamily = if (isClaudeActive) FontFamily.Monospace else FontFamily.Default
+                                    fontFamily = FontFamily.Default
                                 )
                             }
                         } else if (lastSpokenText.isNotBlank()) {
@@ -619,7 +592,7 @@ fun AvatarScreen(
                                 fontSize = if (isLandscape) 12.sp else 14.sp,
                                 lineHeight = if (isLandscape) 17.sp else 20.sp,
                                 textAlign = TextAlign.Center,
-                                fontFamily = if (activeAgent == "Claude") FontFamily.Monospace else FontFamily.Default
+                                fontFamily = FontFamily.Default
                             )
                         }
                     }
@@ -628,89 +601,53 @@ fun AvatarScreen(
 
             Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 14.dp))
 
-            // Active Task Controls: Only shown when processing, speaking, or listening
-            // When idle, interaction is directly via tapping or holding the Avatar Face above!
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isProcessing || isSpeaking || isListening,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+            // Task Controls: Just "Listen" and "Stop"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (isLandscape) 4.dp else 12.dp),
+                horizontalArrangement = Arrangement.Center
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (isLandscape) 4.dp else 12.dp),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    if (isProcessing || isSpeaking) {
-                        Button(
-                            onClick = { viewModel.cancelCurrentTask(voiceManager) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
-                            shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier
-                                .height(if (isLandscape) 40.dp else 50.dp)
-                                .shadow(8.dp, CircleShape)
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Stop / Cancel", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
-                        }
-                    } else if (isListening) {
-                        if (isWalkieTalkieActive) {
-                            Surface(
-                                color = Color(0xFFE53935),
-                                shape = RoundedCornerShape(28.dp),
-                                shadowElevation = 8.dp,
-                                modifier = Modifier.height(if (isLandscape) 40.dp else 50.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(Icons.Default.Mic, contentDescription = "Recording", tint = Color.White)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        "📻 Release Face to Send",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isLandscape) 12.sp else 14.sp
-                                    )
-                                }
-                            }
-                        } else {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { voiceManager.finishListeningSession() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
-                                    shape = RoundedCornerShape(28.dp),
-                                    modifier = Modifier
-                                        .height(if (isLandscape) 40.dp else 50.dp)
-                                        .shadow(8.dp, CircleShape)
-                                ) {
-                                    Icon(Icons.Default.Stop, contentDescription = "Send", tint = Color.White)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Send Now", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
-                                }
-
-                                OutlinedButton(
-                                    onClick = { voiceManager.stopListening() },
-                                    shape = RoundedCornerShape(28.dp),
-                                    modifier = Modifier.height(if (isLandscape) 40.dp else 50.dp),
-                                    border = BorderStroke(1.dp, Color(0x66FFFFFF))
-                                ) {
-                                    Text("Cancel", color = Color.White, fontSize = if (isLandscape) 12.sp else 14.sp)
-                                }
-                            }
-                        }
+                if (isProcessing || isSpeaking) {
+                    Button(
+                        onClick = { viewModel.cancelCurrentTask(voiceManager) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(if (isLandscape) 38.dp else 48.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Stop", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
+                    }
+                } else if (isListening) {
+                    Button(
+                        onClick = { voiceManager.finishListeningSession() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(if (isLandscape) 38.dp else 48.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Stop", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
+                    }
+                } else {
+                    Button(
+                        onClick = { voiceManager.startListening(inactivityTimeoutMillis = 8000L) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF).copy(alpha = 0.25f)),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(if (isLandscape) 38.dp else 48.dp)
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = "Listen", tint = Color(0xFF00E5FF))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Listen", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 12.sp else 14.sp)
                     }
                 }
             }
         }
-        }
+    }
 
-        // In landscape mode: Floating Chat Peek Overlay
+    // In landscape mode: Floating Chat Peek Overlay
         androidx.compose.animation.AnimatedVisibility(
             visible = isLandscape && showChatPeek,
             enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
@@ -766,14 +703,6 @@ fun AvatarScreen(
             hostIp = hostIp,
             onDismiss = { showHealthDialog = false },
             onRefresh = { viewModel.checkServicesStatus() }
-        )
-    }
-
-    if (showClaudeControllerDialog) {
-        ClaudeControllerDialog(
-            config = claudeConfig,
-            onUpdateConfig = { viewModel.updateClaudeConfig(it) },
-            onDismiss = { showClaudeControllerDialog = false }
         )
     }
 

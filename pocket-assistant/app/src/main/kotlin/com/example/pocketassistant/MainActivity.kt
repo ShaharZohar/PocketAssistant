@@ -142,6 +142,34 @@ class MainActivity : ComponentActivity() {
                                         selected = selectedTab == 1,
                                         onClick = {
                                             selectedTab = 1
+                                            viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.AutoAwesome,
+                                                contentDescription = "Zull",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "Zull",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00E5FF),
+                                            selectedTextColor = Color(0xFF00E5FF),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00E5FF)
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 2,
+                                        onClick = {
+                                            selectedTab = 2
                                             viewModel.ensureModeSession(AssistantMode.CLAUDE_CODE, voiceManager)
                                         },
                                         icon = {
@@ -155,7 +183,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 "Controller",
                                                 fontSize = 11.sp,
-                                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
+                                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -164,31 +192,6 @@ class MainActivity : ComponentActivity() {
                                             unselectedIconColor = Color(0x77FFFFFF),
                                             unselectedTextColor = Color(0x77FFFFFF),
                                             indicatorColor = Color(0x2E00FF7F)
-                                        )
-                                    )
-                                    NavigationBarItem(
-                                        selected = selectedTab == 2,
-                                        onClick = { selectedTab = 2 },
-                                        icon = {
-                                            Icon(
-                                                Icons.Default.AutoAwesome,
-                                                contentDescription = "Zull",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                "Zull",
-                                                fontSize = 11.sp,
-                                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Color(0xFF00E5FF),
-                                            selectedTextColor = Color(0xFF00E5FF),
-                                            unselectedIconColor = Color(0x77FFFFFF),
-                                            unselectedTextColor = Color(0x77FFFFFF),
-                                            indicatorColor = Color(0x2E00E5FF)
                                         )
                                     )
                                     NavigationBarItem(
@@ -232,7 +235,7 @@ class MainActivity : ComponentActivity() {
                                     viewModel = viewModel,
                                     onSelectSession = { sessionId ->
                                         viewModel.switchSession(sessionId, voiceManager)
-                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 1 else 0
+                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 2 else 0
                                     },
                                     onNewChat = {
                                         viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)
@@ -256,22 +259,22 @@ class MainActivity : ComponentActivity() {
                                     isLandscape = false,
                                     isControllerMode = false
                                 )
-                                1 -> AssistantScreen(
+                                1 -> AvatarScreen(
+                                    viewModel = viewModel,
+                                    voiceManager = voiceManager,
+                                    isLandscape = false
+                                )
+                                2 -> AssistantScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
                                     isLandscape = false,
                                     isControllerMode = true
                                 )
-                                2 -> AvatarScreen(
-                                    viewModel = viewModel,
-                                    voiceManager = voiceManager,
-                                    isLandscape = false
-                                )
                                 3 -> ChatSessionsScreen(
                                     viewModel = viewModel,
                                     onSelectSession = { sessionId ->
                                         viewModel.switchSession(sessionId, voiceManager)
-                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 1 else 0
+                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 2 else 0
                                     },
                                     onNewChat = {
                                         viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)

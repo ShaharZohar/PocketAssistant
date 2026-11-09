@@ -98,7 +98,7 @@ fun ModelSelectorDropdown(
         Box {
             Surface(
                 color = Color(0x22FFFFFF),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, Color(0x337C4DFF)),
                 modifier = Modifier.clickable { expandedModelMenu = true }
             ) {
