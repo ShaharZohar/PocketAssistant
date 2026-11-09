@@ -20,6 +20,7 @@ if "https_proxy" in os.environ:
 import re
 import json
 import time
+import uuid
 import shutil
 import socket
 import threading
@@ -35,27 +36,58 @@ PORT = 8765
 HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
 
 # Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
+# Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
 ALLOWED_WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-MASTER_PLAN_FILE = os.path.join(ALLOWED_WORKSPACE, 'MASTER_PLAN.md')
-TASKS_FILE = os.path.join(ALLOWED_WORKSPACE, 'TASKS.md')
+SESSIONS_SCRATCH_DIR = os.path.join(ALLOWED_WORKSPACE, 'scratch', 'sessions')
+os.makedirs(SESSIONS_SCRATCH_DIR, exist_ok=True)
+MASTER_PLAN_FILE = None
+TASKS_FILE = None
 PLAN_LOCK = threading.Lock()
 
-def init_master_plan(prompt, workspace):
-    """Initializes MASTER_PLAN.md and logs the start of a task into TASKS.md."""
+def get_session_dir(session_id: str = "default", create: bool = True) -> str:
+    """Returns the dedicated scratch folder for the given session ID."""
+    clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+    path = os.path.join(SESSIONS_SCRATCH_DIR, clean_id)
+    if create:
+        os.makedirs(path, exist_ok=True)
+    return path
+
+def get_session_plan_file(session_id: str = "default") -> str:
+    if MASTER_PLAN_FILE:
+        return MASTER_PLAN_FILE
+    return os.path.join(get_session_dir(session_id), 'MASTER_PLAN.md')
+
+def get_session_tasks_file(session_id: str = "default") -> str:
+    if TASKS_FILE:
+        return TASKS_FILE
+    return os.path.join(get_session_dir(session_id), 'TASKS.md')
+
+def get_session_log_file(session_id: str = "default") -> str:
+    return os.path.join(get_session_dir(session_id), 'session.log')
+
+def get_session_claude_md(session_id: str = "default") -> str:
+    return os.path.join(get_session_dir(session_id), 'CLAUDE.md')
+
+def init_master_plan(prompt, workspace, session_id="default"):
+    """Initializes MASTER_PLAN.md and logs the start of a task into TASKS.md inside session scratch directory."""
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    plan_file = get_session_plan_file(session_id)
+    tasks_file = get_session_tasks_file(session_id)
+    clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
     with PLAN_LOCK:
         try:
-            with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+            with open(plan_file, 'w', encoding='utf-8') as f:
                 f.write(f"# Master Execution Plan & Task Synchronization\n\n")
+                f.write(f"**Session ID:** `{clean_id}`  \n")
                 f.write(f"**Last Synchronized:** `{timestamp}`  \n")
                 f.write(f"**Status:** `IN_PROGRESS` ⚡  \n")
                 f.write(f"**Workspace:** `{workspace}`  \n")
-                f.write(f"**Active Agent:** Claude Code (Local Agent)  \n\n")
+                f.write(f"**Active Agent:** Claude Code CLI (Clean Session)  \n\n")
                 f.write(f"## 1. Primary Objective\n")
                 f.write(f"> {prompt}\n\n")
                 f.write(f"## 2. Dynamic Execution Roadmap & Milestones\n")
-                f.write(f"- [x] Initialized workspace and execution sandbox (`{timestamp}`)\n")
-                f.write(f"- [/] Executing tasks and tool actions...\n\n")
+                f.write(f"- [x] Initialized workspace and session sandbox (`{timestamp}`)\n")
+                f.write(f"- [/] Executing tasks and tool actions from scratch...\n\n")
                 f.write(f"## 3. Real-Time Tool & Step Ledger\n")
                 f.write(f"| Timestamp | Tool / Agent | Step / Action | Status |\n")
                 f.write(f"|---|---|---|---|\n")
@@ -66,21 +98,33 @@ def init_master_plan(prompt, workspace):
             print(f"[MasterPlan] Error initializing master plan: {e}")
 
         try:
-            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
-                f.write(f"\n### Task Started: `{timestamp}`\n")
+            with open(tasks_file, 'a', encoding='utf-8') as f:
+                f.write(f"\n### Task Started: `{timestamp}` (Session: {clean_id})\n")
                 f.write(f"- **Prompt:** {prompt}\n")
                 f.write(f"- **Status:** `IN_PROGRESS`\n")
                 f.write(f"- **Execution Trace:**\n")
         except Exception as e:
             print(f"[MasterPlan] Error updating tasks file: {e}")
 
-def record_plan_step(tool, step, detail=""):
-    """Appends an active step to MASTER_PLAN.md ledger and TASKS.md."""
+        try:
+            session_claude_file = get_session_claude_md(session_id)
+            with open(session_claude_file, 'w', encoding='utf-8') as f:
+                f.write(f"# Session Claude Instructions (Session: {clean_id})\n\n")
+                f.write("You are Claude Code, an expert autonomous CLI software engineering tool.\n")
+                f.write("When given a request, investigate, plan, and implement the solution directly from scratch.\n")
+                f.write("Do NOT review git status, diffs, git history, or the Zull assistant project unless specifically instructed.\n")
+        except Exception as e:
+            print(f"[MasterPlan] Error writing session CLAUDE.md: {e}")
+
+def record_plan_step(tool, step, detail="", session_id="default"):
+    """Appends an active step to MASTER_PLAN.md ledger and TASKS.md inside session scratch directory."""
     timestamp = time.strftime("%H:%M:%S")
+    plan_file = get_session_plan_file(session_id)
+    tasks_file = get_session_tasks_file(session_id)
     with PLAN_LOCK:
-        if os.path.exists(MASTER_PLAN_FILE):
+        if os.path.exists(plan_file):
             try:
-                with open(MASTER_PLAN_FILE, 'r', encoding='utf-8') as f:
+                with open(plan_file, 'r', encoding='utf-8') as f:
                     content = f.read()
 
                 clean_step = step.replace('|', '/').replace('\n', ' ')[:100]
@@ -93,28 +137,31 @@ def record_plan_step(tool, step, detail=""):
                 else:
                     updated = content + new_row
 
-                with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+                with open(plan_file, 'w', encoding='utf-8') as f:
                     f.write(updated)
             except Exception as e:
                 print(f"[MasterPlan] Error recording step: {e}")
 
         try:
-            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
+            with open(tasks_file, 'a', encoding='utf-8') as f:
                 f.write(f"  - [{timestamp}] {tool}: {step}\n")
         except Exception:
             pass
 
-def finalize_master_plan(status, exit_code, summary=""):
-    """Finalizes MASTER_PLAN.md and TASKS.md with terminal status and summary."""
+def finalize_master_plan(status, exit_code, summary="", session_id="default"):
+    """Finalizes MASTER_PLAN.md and TASKS.md with terminal status and summary inside session scratch directory."""
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    plan_file = get_session_plan_file(session_id)
+    tasks_file = get_session_tasks_file(session_id)
     with PLAN_LOCK:
-        if os.path.exists(MASTER_PLAN_FILE):
+        if os.path.exists(plan_file):
             try:
-                with open(MASTER_PLAN_FILE, 'r', encoding='utf-8') as f:
+                with open(plan_file, 'r', encoding='utf-8') as f:
                     content = f.read()
 
                 badge = "COMPLETED" if status == "COMPLETED" else "FAILED"
                 content = content.replace("`IN_PROGRESS` ⚡", f"`{badge}` (Code: {exit_code})")
+                content = content.replace("- [/] Executing tasks and tool actions from scratch...\n", f"- [x] Execution finished with exit code {exit_code} (`{timestamp}`)\n")
                 content = content.replace("- [/] Executing tasks and tool actions...\n", f"- [x] Execution finished with exit code {exit_code} (`{timestamp}`)\n")
 
                 clean_summary = summary.strip() or "Execution finished."
@@ -131,16 +178,98 @@ def finalize_master_plan(status, exit_code, summary=""):
                 else:
                     content += "\n" + summary_section
 
-                with open(MASTER_PLAN_FILE, 'w', encoding='utf-8') as f:
+                with open(plan_file, 'w', encoding='utf-8') as f:
                     f.write(content)
             except Exception as e:
                 print(f"[MasterPlan] Error finalizing plan: {e}")
 
         try:
-            with open(TASKS_FILE, 'a', encoding='utf-8') as f:
+            with open(tasks_file, 'a', encoding='utf-8') as f:
                 f.write(f"- **Outcome:** `{status}` (exit code {exit_code}) at `{timestamp}`\n")
         except Exception:
             pass
+
+def open_laptop_terminal(session_id: str, prompt: str, workspace: str):
+    """Opens a clean macOS Terminal window displaying live output for the session via LaunchServices and AppleScript."""
+    if sys.platform != 'darwin':
+        return
+    try:
+        clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+        session_dir = get_session_dir(clean_id)
+        log_file = get_session_log_file(clean_id)
+        if not os.path.exists(log_file):
+            with open(log_file, 'w', encoding='utf-8') as f:
+                f.write(f"=== Claude Code Session {clean_id} ===\nWorkspace: {workspace}\nPrompt: {prompt}\nStarted: {time.strftime('%Y-%m-%d %H:%M:%S')}\n==================================================\n\n")
+
+        # Native macOS .command executable file
+        viewer_script = os.path.join(session_dir, 'viewer.command')
+        with open(viewer_script, 'w', encoding='utf-8') as f:
+            f.write("#!/usr/bin/env bash\n")
+            f.write(f'printf "\\033]0;ClaudeCode_Session_{clean_id}\\007"\n')
+            f.write("clear\n")
+            f.write('echo "================================================================"\n')
+            f.write(f'echo "  ⚡ Claude Code Controller - Live Laptop Terminal"\n')
+            f.write(f'echo "  Session: {clean_id}"\n')
+            f.write(f'echo "  Workspace: {workspace}"\n')
+            f.write('echo "================================================================"\n')
+            f.write("echo \"\"\n")
+            f.write(f'tail -n +1 -f "{log_file}"\n')
+        os.chmod(viewer_script, 0o755)
+
+        # 1. First attempt: Launch via native macOS open command (bypasses AppleEvent restrictions)
+        res = subprocess.run(['open', '-a', 'Terminal', viewer_script], capture_output=True, timeout=5)
+        if res.returncode != 0:
+            # 2. Fallback to AppleScript activation if open returned non-zero
+            osa = f'''tell application "Terminal"
+    activate
+    do script "bash '{viewer_script}'"
+end tell'''
+            subprocess.run(['osascript', '-e', osa], capture_output=True, timeout=5)
+    except Exception as e:
+        print(f"[Claude Relay] Note: could not open laptop terminal: {e}")
+
+def close_laptop_terminal(session_id: str):
+    """Closes macOS Terminal windows matching the session ID without blocking confirmation dialogs."""
+    if sys.platform != 'darwin':
+        return
+    try:
+        clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+        # 1. Kill any tail or viewer processes for this session first so Terminal has no running child process
+        subprocess.run(f"pkill -9 -f 'scratch/sessions/{clean_id}' 2>/dev/null", shell=True, capture_output=True, timeout=3)
+        # 2. Close matching Terminal window without prompt (saving no)
+        osa = f'''tell application "Terminal"
+    set winList to every window
+    repeat with w in winList
+        try
+            if (name of w contains "ClaudeCode_Session_{clean_id}") or (name of w contains "{clean_id}") or (custom title of w contains "ClaudeCode_Session_{clean_id}") then
+                close w saving no
+            end if
+        end try
+    end repeat
+end tell'''
+        subprocess.run(['osascript', '-e', osa], capture_output=True, timeout=5)
+    except Exception as e:
+        print(f"[Claude Relay] Note: could not close laptop terminal: {e}")
+
+def cleanup_session(session_id: str):
+    """Closes laptop terminal and removes the scratch folder for the session."""
+    clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+    close_laptop_terminal(clean_id)
+    session_dir = os.path.join(SESSIONS_SCRATCH_DIR, clean_id)
+    if os.path.exists(session_dir):
+        try:
+            shutil.rmtree(session_dir)
+            print(f"[Claude Relay] Session {clean_id} scratch files cleared.")
+        except Exception as e:
+            print(f"[Claude Relay] Note: could not delete {session_dir}: {e}")
+
+def cleanup_all_sessions():
+    """Closes all session terminal windows and wipes scratch sessions."""
+    if os.path.exists(SESSIONS_SCRATCH_DIR):
+        for item in os.listdir(SESSIONS_SCRATCH_DIR):
+            item_path = os.path.join(SESSIONS_SCRATCH_DIR, item)
+            if os.path.isdir(item_path):
+                cleanup_session(item)
 
 # Global Live Task & Flow State
 ACTIVE_TASK = {
@@ -361,11 +490,12 @@ def get_claude_controller_options():
             {"tokens": 32000, "label": "Maximum (32K)"}
         ],
         "role_presets": [
-            {"id": "full_dev", "name": "Full Stack Developer", "prompt": "Implement features, author code, write tests, and document changes cleanly."},
-            {"id": "tdd_tester", "name": "TDD & Unit Testing", "prompt": "Focus strictly on writing comprehensive unit tests and verifying them with gradle/pytest."},
-            {"id": "code_reviewer", "name": "Code Review & Audit", "prompt": "Act as Senior Staff Architect. Critically review code for bugs, edge cases, type safety, and security vulnerabilities."},
-            {"id": "bug_fixer", "name": "Bug Fixer & Debugger", "prompt": "Analyze error traces, diagnose root causes, and apply minimal, clean fixes."},
-            {"id": "architect", "name": "System Architect", "prompt": "Design high-level architecture, flow diagrams, and update MASTER_PLAN.md."}
+            {"id": "clean_cli", "name": "⚡ Clean CLI Engineer (Scratch)", "prompt": "Behave as the standard clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git status, or the Zull assistant project unless explicitly asked."},
+            {"id": "full_dev", "name": "💻 Full Stack Developer", "prompt": "Investigate, plan, author clean code, write tests, and implement features cleanly from scratch."},
+            {"id": "tdd_tester", "name": "🧪 TDD & Unit Testing", "prompt": "Focus strictly on writing comprehensive unit tests and verifying them."},
+            {"id": "bug_fixer", "name": "🐛 Bug Fixer & Debugger", "prompt": "Analyze error traces, diagnose root causes, and apply minimal, clean fixes directly."},
+            {"id": "code_reviewer", "name": "🛡️ Code Review & Audit", "prompt": "Explicitly requested code review: critically review code for bugs, edge cases, type safety, and security vulnerabilities."},
+            {"id": "architect", "name": "📐 System Architect", "prompt": "Design high-level architecture, module contracts, and clean interface designs from scratch."}
         ],
         "quick_actions": [
             {"id": "run_tests", "label": "🧪 Run Unit Tests", "prompt": "cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon"},
@@ -375,9 +505,10 @@ def get_claude_controller_options():
             {"id": "continue_task", "label": "🔄 Continue Task", "prompt": "Continue the previous task and complete the next pending step."}
         ],
         "workspaces": [
-            {"id": "root", "name": "hybrid-workspace (Root)", "subpath": ""},
+            {"id": "session", "name": "⚡ Clean Session Scratch", "subpath": ""},
             {"id": "android", "name": "pocket-assistant (Android)", "subpath": "pocket-assistant"},
-            {"id": "scripts", "name": "scripts (Backend & Tools)", "subpath": "scripts"}
+            {"id": "scripts", "name": "scripts (Backend & Tools)", "subpath": "scripts"},
+            {"id": "root", "name": "hybrid-workspace (Root)", "subpath": "."}
         ]
     }
 
@@ -391,11 +522,13 @@ def build_claude_command(prompt, data=None, workspace=None):
 
     ws = workspace or ALLOWED_WORKSPACE
 
-    # Base sandbox system prompt
+    # Base sandbox system prompt: behave like clean CLI Claude Code tool
     system_scope_rule = (
-        f"You are the Claude Code agent operating in Zull Assistant. "
-        f"You have full permission to create, open, read, edit, delete, and organize folders and files ONLY within '{ALLOWED_WORKSPACE}'. "
-        f"Any attempt to access or modify paths outside '{ALLOWED_WORKSPACE}' is strictly disallowed."
+        f"You are Claude Code, an expert autonomous CLI software engineering tool. "
+        f"You behave like the standard CLI Claude Code tool. "
+        f"When given a request, immediately investigate, plan, and implement the solution directly from scratch for the prompt. "
+        f"Do NOT review git status, diffs, git history, or staging files, and do NOT inspect or reference the Zull assistant project or existing repo architecture unless specifically instructed by the user in the prompt. "
+        f"You have full permission to create, open, read, edit, delete, and organize files strictly within '{ws}'."
     )
     append_prompt = data.get('append_system_prompt')
     if append_prompt:
@@ -444,8 +577,7 @@ def build_claude_command(prompt, data=None, workspace=None):
         '--verbose'
     ])
 
-    # Add directory context
-    cmd.extend(['--add-dir', ALLOWED_WORKSPACE])
+    # Clean CLI: DO NOT pass '--add-dir ALLOWED_WORKSPACE' to prevent git diffs/CLAUDE.md repo reviews
 
     # Append combined system prompt
     cmd.extend(['--append-system-prompt', system_scope_rule])
@@ -1070,7 +1202,31 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     except Exception:
                         pass
 
-        # 3. Claude Code Task Streamer (Sandboxed to hybrid-workspace with live flow events)
+        # 2.5 Session Cleanup & Reset Endpoints
+        elif self.path in ('/api/claude/session/close', '/api/claude/session/clear'):
+            content_length = int(self.headers.get('Content-Length', 0))
+            data = {}
+            if content_length > 0:
+                try:
+                    data = json.loads(self.rfile.read(content_length).decode('utf-8'))
+                except Exception:
+                    data = {}
+            sess_id = data.get('session_id')
+            clear_all = data.get('all', False)
+            if clear_all or not sess_id:
+                cleanup_all_sessions()
+            else:
+                cleanup_session(sess_id)
+            res = {"status": "ok", "message": "Session cleaned and laptop terminal closed"}
+            body = json.dumps(res).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+
+        # 3. Claude Code Task Streamer (Clean Scratch Sandbox with live flow & terminal events)
         elif self.path == '/api/claude':
             content_length = int(self.headers.get('Content-Length', 0))
             if content_length == 0:
@@ -1089,16 +1245,26 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(400, 'Missing prompt')
                 return
 
-            # STRICT SANDBOX ENFORCEMENT: Force workspace to be inside ALLOWED_WORKSPACE
+            session_id = data.get('session_id') or str(uuid.uuid4())[:8]
+            open_terminal = data.get('open_terminal', True)
+
+            # STRICT SANDBOX ENFORCEMENT: Scope workspace cleanly.
+            # Default is the dedicated session scratch folder so all plans, tasks, CLAUDE.md and output
+            # are confined inside scratch/sessions/<session_id>/ and never pollute the root workspace.
             requested_ws = data.get('workspace')
-            if requested_ws:
-                abs_ws = os.path.abspath(os.path.join(ALLOWED_WORKSPACE, requested_ws) if not os.path.isabs(requested_ws) else requested_ws)
-                if abs_ws.startswith(ALLOWED_WORKSPACE) and os.path.isdir(abs_ws):
-                    workspace = abs_ws
-                else:
+            session_dir = get_session_dir(session_id)
+            if requested_ws and requested_ws.strip():
+                req_strip = requested_ws.strip()
+                if req_strip in ('.', 'root', 'hybrid-workspace'):
                     workspace = ALLOWED_WORKSPACE
+                else:
+                    abs_ws = os.path.abspath(os.path.join(ALLOWED_WORKSPACE, req_strip) if not os.path.isabs(req_strip) else req_strip)
+                    if abs_ws.startswith(ALLOWED_WORKSPACE) and os.path.isdir(abs_ws):
+                        workspace = abs_ws
+                    else:
+                        workspace = session_dir
             else:
-                workspace = ALLOWED_WORKSPACE
+                workspace = session_dir
 
             # Determine command and setup local Ollama environment for Claude Code
             home_dir = os.path.expanduser("~")
@@ -1113,10 +1279,21 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             env["NO_PROXY"] = "*"
             env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
 
-            print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace})")
+            print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace}, session: {session_id})")
 
-            # Initialize synchronized master plan and tasks files
-            init_master_plan(prompt, workspace)
+            # Initialize synchronized master plan and tasks files in session scratch folder
+            init_master_plan(prompt, workspace, session_id=session_id)
+
+            # Optionally open laptop terminal window on macOS to show live activity
+            if open_terminal:
+                open_laptop_terminal(session_id, prompt, workspace)
+
+            def append_session_log(text):
+                try:
+                    with open(get_session_log_file(session_id), 'a', encoding='utf-8') as lf:
+                        lf.write(text)
+                except Exception:
+                    pass
 
             # Update live process state
             with TASK_LOCK:
@@ -1160,6 +1337,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     'command': ' '.join(cmd[:6]),
                     'workspace': workspace,
                     'sandbox': 'hybrid-workspace only',
+                    'session_id': session_id,
                     'model': data.get('model', 'default'),
                     'permission_mode': data.get('permission_mode', 'bypassPermissions'),
                     'thinking_tokens': data.get('max_thinking_tokens'),
@@ -1167,6 +1345,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 })
                 if not send_sse(start_evt):
                     return
+
+                append_session_log(f"> Command: {' '.join(cmd[:8])}...\n\n")
 
                 process = subprocess.Popen(
                     cmd,
@@ -1262,6 +1442,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                     delta_text = delta.get("text", "")
                                     accumulated_stdout += delta_text
                                     has_streamed_deltas = True
+                                    append_session_log(delta_text)
                                     send_sse(json.dumps({'type': 'stdout', 'text': delta_text}))
                                 elif dtype == "thinking_delta":
                                     thinking_text = delta.get("thinking", "")
@@ -1286,11 +1467,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                         'step': 'Formulating plan...',
                                         'agent': 'Claude Code'
                                     }))
-                                    record_plan_step("Sequential Reasoning", "Analyzing task and forming solution")
+                                    record_plan_step("Sequential Reasoning", "Analyzing task and forming solution", session_id=session_id)
                                 elif cb_type == "tool_use":
                                     tname = cb.get("name", "Tool")
                                     tinput = cb.get("input", {})
                                     input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                    append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                     with TASK_LOCK:
                                         ACTIVE_TASK["active_tool"] = tname
                                         ACTIVE_TASK["active_step"] = f"Executing {tname}"
@@ -1306,11 +1488,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                         'step': f"Calling {tname}",
                                         'agent': 'Claude Code'
                                     }))
-                                    record_plan_step(tname, f"Executing {tname}", input_str[:120])
+                                    record_plan_step(tname, f"Executing {tname}", input_str[:120], session_id=session_id)
                             elif ntype == "tool_use":
                                 tname = nested.get("name", "Tool")
                                 tinput = nested.get("input", {})
                                 input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                 with TASK_LOCK:
                                     ACTIVE_TASK["active_tool"] = tname
                                     ACTIVE_TASK["active_step"] = f"Running {tname}"
@@ -1326,7 +1509,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                     'step': f"Running {tname}",
                                     'agent': 'Claude Code'
                                 }))
-                                record_plan_step(tname, f"Running {tname}", input_str[:120])
+                                record_plan_step(tname, f"Running {tname}", input_str[:120], session_id=session_id)
 
                         # 2. Assistant messages with text or tool_use
                         elif evt_type == "assistant":
@@ -1338,29 +1521,32 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                         txt = item.get("text", "")
                                         if not has_streamed_deltas and not accumulated_stdout:
                                             accumulated_stdout = txt
+                                            append_session_log(txt)
                                             send_sse(json.dumps({'type': 'stdout', 'text': txt}))
                                     elif item.get("type") == "tool_use":
                                         tname = item.get("name", "Tool")
                                         tinput = item.get("input", {})
                                         input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                        append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                         send_sse(json.dumps({
                                             'type': 'tool_use',
                                             'tool': tname,
                                             'tool_name': tname,
                                             'tool_input': input_str[:300]
                                         }))
-                                        record_plan_step(tname, f"Tool {tname}", input_str[:120])
+                                        record_plan_step(tname, f"Tool {tname}", input_str[:120], session_id=session_id)
 
                         # 3. Subagent text or parent_tool_use_id
                         elif evt_obj.get("parent_tool_use_id"):
                             subagent_id = str(evt_obj.get("parent_tool_use_id"))[:8]
                             agent_name = f"Subagent ({subagent_id})"
+                            append_session_log(f"\n[Subagent: {agent_name}]\n")
                             send_sse(json.dumps({
                                 'type': 'subagent',
                                 'subagent': agent_name,
                                 'step': 'Subagent task in progress'
                             }))
-                            record_plan_step(agent_name, "Subagent working...")
+                            record_plan_step(agent_name, "Subagent working...", session_id=session_id)
 
                         # 4. Result event
                         elif evt_type == "result":
@@ -1369,6 +1555,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                 final_result_summary = final_res
                                 if not has_streamed_deltas and not accumulated_stdout:
                                     accumulated_stdout = final_res
+                                    append_session_log(final_res)
                                     send_sse(json.dumps({'type': 'stdout', 'text': final_res}))
 
                         # 5. System status
@@ -1388,11 +1575,13 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     else:
                         # Plain text line fallback (e.g. from error or tool stdout)
                         accumulated_stdout += line
+                        append_session_log(line)
                         send_sse(json.dumps({'type': 'stdout', 'text': line}))
 
                 process.wait()
                 exit_code = process.returncode if process.returncode is not None else 0
                 outcome_summary = final_result_summary or accumulated_stdout or "Task completed."
+                append_session_log(f"\n\n=== Task Finished (Exit Code: {exit_code}) ===\n")
 
                 # Send completion event
                 if not client_disconnected.is_set():
@@ -1404,16 +1593,16 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     send_sse(done_evt)
                     done_event_sent = True
 
-                finalize_master_plan('COMPLETED' if exit_code == 0 else 'FAILED', exit_code, outcome_summary)
+                finalize_master_plan('COMPLETED' if exit_code == 0 else 'FAILED', exit_code, outcome_summary, session_id=session_id)
                 self.close_connection = True
-                print(f"[Claude Relay] Task completed with exit code {exit_code}")
+                print(f"[Claude Relay] Task completed with exit code {exit_code} (session: {session_id})")
 
             except Exception as err:
                 if not client_disconnected.is_set() and not done_event_sent:
                     err_evt = json.dumps({'type': 'error', 'message': str(err)})
                     send_sse(err_evt)
                     done_event_sent = True
-                finalize_master_plan('FAILED', 1, f"Relay exception: {err}")
+                finalize_master_plan('FAILED', 1, f"Relay exception: {err}", session_id=session_id)
                 self.close_connection = True
             finally:
                 # Anti-hang guarantee: If done_event_sent is still False, send done event so mobile client never hangs!

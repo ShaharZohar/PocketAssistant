@@ -42,6 +42,7 @@ fun ClaudeControllerDialog(
     var tempRolePresetName by remember(config.rolePresetName) { mutableStateOf(config.rolePresetName) }
     var tempCustomPrompt by remember(config.customSystemPrompt) { mutableStateOf(config.customSystemPrompt) }
     var tempWorkspaceSubpath by remember(config.targetWorkspaceSubpath) { mutableStateOf(config.targetWorkspaceSubpath) }
+    var tempOpenTerminal by remember(config.openTerminalWindow) { mutableStateOf(config.openTerminalWindow) }
 
     fun applyChanges() {
         onUpdateConfig(
@@ -55,7 +56,8 @@ fun ClaudeControllerDialog(
                 rolePresetId = tempRolePresetId,
                 rolePresetName = tempRolePresetName,
                 customSystemPrompt = tempCustomPrompt,
-                targetWorkspaceSubpath = tempWorkspaceSubpath
+                targetWorkspaceSubpath = tempWorkspaceSubpath,
+                openTerminalWindow = tempOpenTerminal
             )
         )
     }
@@ -396,6 +398,47 @@ fun ClaudeControllerDialog(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    color = Color(0x1AFFFFFF),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, Color(0x22FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Live Laptop Terminal (macOS)",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                "Opens macOS Terminal window to view background execution",
+                                fontSize = 10.5.sp,
+                                color = Color(0x88FFFFFF)
+                            )
+                        }
+                        Switch(
+                            checked = tempOpenTerminal,
+                            onCheckedChange = { tempOpenTerminal = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF00FF7F),
+                                checkedTrackColor = Color(0xFF142B24),
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0x33FFFFFF)
+                            )
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = Color(0x2200FF7F))
                 Spacer(modifier = Modifier.height(10.dp))
@@ -405,10 +448,11 @@ fun ClaudeControllerDialog(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val rolePresets = listOf(
+                    Pair("clean_cli", "⚡ Clean CLI (Scratch)"),
                     Pair("full_dev", "💻 Full Stack Dev"),
                     Pair("tdd_tester", "🧪 TDD & Unit Testing"),
-                    Pair("code_reviewer", "🛡️ Code Reviewer & Audit"),
                     Pair("bug_fixer", "🐛 Bug Fixer & Debugger"),
+                    Pair("code_reviewer", "🛡️ Code Review & Audit"),
                     Pair("architect", "📐 System Architect"),
                     Pair("custom", "✏️ Custom Persona")
                 )

@@ -208,7 +208,9 @@ class ClaudeRelayServiceTest {
             continue_session = true,
             resume_session_id = "sess_001",
             append_system_prompt = "Act as Senior QA Engineer.",
-            timeout_seconds = 600
+            timeout_seconds = 600,
+            session_id = "test_sess_001",
+            open_terminal = true
         )
 
         val serialized = json.encodeToString(ClaudeTaskRequest.serializer(), request)
@@ -224,6 +226,8 @@ class ClaudeRelayServiceTest {
         assertEquals("sess_001", deserialized.resume_session_id)
         assertEquals("Act as Senior QA Engineer.", deserialized.append_system_prompt)
         assertEquals(600, deserialized.timeout_seconds)
+        assertEquals("test_sess_001", deserialized.session_id)
+        assertTrue(deserialized.open_terminal)
     }
 
     @Test

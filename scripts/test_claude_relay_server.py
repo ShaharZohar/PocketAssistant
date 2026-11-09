@@ -158,5 +158,48 @@ class TestClaudeRelayServer(unittest.TestCase):
         self.assertIn("Focus on Kotlin Compose tests.", cmd[sys_prompt_idx])
         self.assertIn("hybrid-workspace", cmd[sys_prompt_idx])
 
+    def test_build_claude_command_clean_cli_no_add_dir(self):
+        cmd = claude_relay_server.build_claude_command("Create an isolated calculator tool")
+        self.assertNotIn("--add-dir", cmd)
+        sys_prompt_idx = cmd.index("--append-system-prompt") + 1
+        sys_prompt = cmd[sys_prompt_idx]
+        self.assertIn("standard CLI Claude Code tool", sys_prompt)
+        self.assertIn("scratch", sys_prompt)
+        self.assertIn("Do NOT review git status", sys_prompt)
+
+    def test_session_scratch_isolation_and_cleanup(self):
+        orig_sessions_dir = claude_relay_server.SESSIONS_SCRATCH_DIR
+        test_sessions_dir = os.path.join(self.test_dir.name, "sessions")
+        claude_relay_server.SESSIONS_SCRATCH_DIR = test_sessions_dir
+        claude_relay_server.MASTER_PLAN_FILE = None
+        claude_relay_server.TASKS_FILE = None
+
+        test_sess_id = "test_sess_abc123"
+        prompt = "Build isolated module from scratch"
+
+        claude_relay_server.init_master_plan(prompt, self.test_dir.name, session_id=test_sess_id)
+        session_plan = claude_relay_server.get_session_plan_file(test_sess_id)
+        session_tasks = claude_relay_server.get_session_tasks_file(test_sess_id)
+
+        self.assertTrue(os.path.exists(session_plan))
+        self.assertTrue(os.path.exists(session_tasks))
+
+        with open(session_plan, "r", encoding="utf-8") as f:
+            plan_text = f.read()
+        self.assertIn(test_sess_id, plan_text)
+        self.assertIn(prompt, plan_text)
+
+        claude_relay_server.record_plan_step("Compiler", "Compile module", "Clean build", session_id=test_sess_id)
+        claude_relay_server.finalize_master_plan("COMPLETED", 0, "Build OK", session_id=test_sess_id)
+
+        with open(session_plan, "r", encoding="utf-8") as f:
+            self.assertIn("COMPLETED", f.read())
+
+        # Cleanup session
+        claude_relay_server.cleanup_session(test_sess_id)
+        self.assertFalse(os.path.exists(claude_relay_server.get_session_dir(test_sess_id, create=False)))
+
+        claude_relay_server.SESSIONS_SCRATCH_DIR = orig_sessions_dir
+
 if __name__ == '__main__':
     unittest.main()

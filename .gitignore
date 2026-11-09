@@ -40,3 +40,7 @@ Thumbs.db
 *.apk
 PocketAssistant.apk
 ZullAssistant.apk
+
+# Scratch and ephemeral session directories
+scratch/sessions/
+scratch/*.log

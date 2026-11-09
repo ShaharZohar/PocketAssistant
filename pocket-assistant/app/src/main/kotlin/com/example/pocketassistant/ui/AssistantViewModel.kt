@@ -162,10 +162,11 @@ class AssistantViewModel @JvmOverloads constructor(
             thinkingTokens = claudePrefs.getInt("claude_thinking_tokens", 2048),
             continueSession = claudePrefs.getBoolean("claude_continue_session", false),
             resumeSessionId = claudePrefs.getString("claude_resume_session_id", null),
-            rolePresetId = claudePrefs.getString("claude_role_preset_id", "full_dev") ?: "full_dev",
-            rolePresetName = claudePrefs.getString("claude_role_preset_name", "Full Stack Dev") ?: "Full Stack Dev",
+            rolePresetId = claudePrefs.getString("claude_role_preset_id", "clean_cli") ?: "clean_cli",
+            rolePresetName = claudePrefs.getString("claude_role_preset_name", "Clean CLI (Scratch)") ?: "Clean CLI (Scratch)",
             customSystemPrompt = claudePrefs.getString("claude_custom_prompt", "") ?: "",
-            targetWorkspaceSubpath = claudePrefs.getString("claude_target_workspace", "") ?: ""
+            targetWorkspaceSubpath = claudePrefs.getString("claude_target_workspace", "") ?: "",
+            openTerminalWindow = claudePrefs.getBoolean("claude_open_terminal", true)
         )
     }
 
@@ -182,6 +183,7 @@ class AssistantViewModel @JvmOverloads constructor(
             .putString("claude_role_preset_name", cfg.rolePresetName)
             .putString("claude_custom_prompt", cfg.customSystemPrompt)
             .putString("claude_target_workspace", cfg.targetWorkspaceSubpath)
+            .putBoolean("claude_open_terminal", cfg.openTerminalWindow)
             .apply()
     }
 
@@ -217,6 +219,10 @@ class AssistantViewModel @JvmOverloads constructor(
         updateClaudeConfig(_claudeConfig.value.copy(targetWorkspaceSubpath = subpath))
     }
 
+    fun setClaudeOpenTerminalWindow(openTerminal: Boolean) {
+        updateClaudeConfig(_claudeConfig.value.copy(openTerminalWindow = openTerminal))
+    }
+
     fun setClaudeCustomPrompt(prompt: String) {
         updateClaudeConfig(_claudeConfig.value.copy(customSystemPrompt = prompt))
     }
@@ -228,11 +234,12 @@ class AssistantViewModel @JvmOverloads constructor(
 
     private fun getRolePresetPrompt(presetId: String, customPrompt: String): String {
         return when (presetId) {
-            "full_dev" -> "Implement features, author clean code, write tests, and document changes cleanly."
+            "clean_cli" -> "Behave as a clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git history, or the Zull assistant project unless explicitly asked."
+            "full_dev" -> "Investigate, plan, author clean code, write tests, and implement features cleanly from scratch."
             "tdd_tester" -> "Focus strictly on writing comprehensive unit tests and verifying them with gradle/pytest."
             "code_reviewer" -> "Act as Senior Staff Architect. Critically review code for bugs, edge cases, type safety, and security vulnerabilities."
-            "bug_fixer" -> "Analyze error traces, diagnose root causes, and apply minimal, clean fixes."
-            "architect" -> "Design high-level architecture, flow diagrams, and update MASTER_PLAN.md."
+            "bug_fixer" -> "Analyze error traces, diagnose root causes, and apply minimal, clean fixes directly."
+            "architect" -> "Design high-level architecture and modular system diagrams from scratch."
             "custom" -> customPrompt
             else -> ""
         }
@@ -390,7 +397,9 @@ class AssistantViewModel @JvmOverloads constructor(
         if (wasActive) {
             cancelCurrentTask(voiceManager)
         }
+        val host = _hostIp.value
         viewModelScope.launch {
+            claudeService.closeSession(host, sessionId = sessionId)
             val remaining = chatSessionRepository.deleteSession(sessionId)
             _sessions.value = remaining
             if (wasActive) {
@@ -422,7 +431,9 @@ class AssistantViewModel @JvmOverloads constructor(
         cancelCurrentTask(voiceManager)
         voiceManager?.resetListeningState()
         _lastInputSource.value = InputSource.MANUAL
+        val host = _hostIp.value
         viewModelScope.launch {
+            claudeService.closeSession(host, clearAll = true)
             chatSessionRepository.clearAllSessions()
             _sessions.value = emptyList()
             _currentSessionId.value = ""
@@ -533,8 +544,10 @@ class AssistantViewModel @JvmOverloads constructor(
         _messages.value = emptyList()
         _avatarLastSpoken.value = "Chat session cleared. Zull is ready for your questions!"
         val currentId = _currentSessionId.value
+        val host = _hostIp.value
         if (currentId.isNotBlank()) {
             viewModelScope.launch {
+                claudeService.closeSession(host, sessionId = currentId)
                 chatSessionRepository.clearSessionMessages(currentId)
                 _sessions.value = chatSessionRepository.loadSessions()
             }
@@ -785,6 +798,7 @@ class AssistantViewModel @JvmOverloads constructor(
         val appendPrompt = getRolePresetPrompt(config.rolePresetId, config.customSystemPrompt)
         val targetWs = config.targetWorkspaceSubpath.ifBlank { null }
         val modelTag = "claude: ${config.modelShortName}"
+        val currentSessId = _currentSessionId.value.ifBlank { UUID.randomUUID().toString().take(8) }
 
         var claudeOutput = ""
         var accumulatedThinking = ""
@@ -815,7 +829,9 @@ class AssistantViewModel @JvmOverloads constructor(
                 continueSession = config.continueSession,
                 resumeSessionId = config.resumeSessionId,
                 appendSystemPrompt = appendPrompt.ifBlank { null },
-                timeoutSeconds = 600
+                timeoutSeconds = 600,
+                sessionId = currentSessId,
+                openTerminal = config.openTerminalWindow
             ).collect { event ->
                 when (event.type) {
                     "start" -> {

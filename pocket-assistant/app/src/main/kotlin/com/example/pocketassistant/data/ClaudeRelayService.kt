@@ -29,7 +29,9 @@ data class ClaudeTaskRequest(
     val continue_session: Boolean = false,
     val resume_session_id: String? = null,
     val append_system_prompt: String? = null,
-    val timeout_seconds: Int? = null
+    val timeout_seconds: Int? = null,
+    val session_id: String? = null,
+    val open_terminal: Boolean = true
 )
 
 @Serializable
@@ -86,10 +88,11 @@ data class ClaudeControllerConfig(
     val thinkingTokens: Int = 2048,
     val continueSession: Boolean = false,
     val resumeSessionId: String? = null,
-    val rolePresetId: String = "full_dev",
-    val rolePresetName: String = "Full Stack Dev",
+    val rolePresetId: String = "clean_cli",
+    val rolePresetName: String = "Clean CLI (Scratch)",
     val customSystemPrompt: String = "",
-    val targetWorkspaceSubpath: String = ""
+    val targetWorkspaceSubpath: String = "",
+    val openTerminalWindow: Boolean = true
 ) {
     val displayPermissionMode: String
         get() = when (permissionMode) {
@@ -268,6 +271,25 @@ class ClaudeRelayService {
     }
 
     /**
+     * Closes the active session on the host, wiping scratch files and closing the laptop terminal.
+     */
+    suspend fun closeSession(
+        hostIp: String,
+        port: Int = 8765,
+        sessionId: String? = null,
+        clearAll: Boolean = false
+    ): Result<Unit> = runCatching {
+        val url = "http://$hostIp:$port/api/claude/session/close"
+        val sessionField = if (sessionId != null) "\"$sessionId\"" else "null"
+        val bodyPayload = """{"session_id":$sessionField,"all":$clearAll}"""
+        client.preparePost(url) {
+            contentType(ContentType.Application.Json)
+            setBody(bodyPayload)
+        }.execute { /* consume */ }
+        Unit
+    }
+
+    /**
      * Executes an agentic coding task on the Mac host via Claude Code and streams terminal output in real-time.
      */
     fun streamClaudeTask(
@@ -282,7 +304,9 @@ class ClaudeRelayService {
         continueSession: Boolean = false,
         resumeSessionId: String? = null,
         appendSystemPrompt: String? = null,
-        timeoutSeconds: Int? = null
+        timeoutSeconds: Int? = null,
+        sessionId: String? = null,
+        openTerminal: Boolean = true
     ): Flow<ClaudeEventChunk> = flow {
         val url = "http://$hostIp:$port/api/claude"
         val request = ClaudeTaskRequest(
@@ -295,7 +319,9 @@ class ClaudeRelayService {
             continue_session = continueSession,
             resume_session_id = resumeSessionId,
             append_system_prompt = appendSystemPrompt,
-            timeout_seconds = timeoutSeconds
+            timeout_seconds = timeoutSeconds,
+            session_id = sessionId,
+            open_terminal = openTerminal
         )
 
         client.preparePost(url) {
