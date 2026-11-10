@@ -3,6 +3,8 @@ package com.example.pocketassistant.voice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -98,6 +100,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     val useGoogleTts: StateFlow<Boolean> = _useGoogleTts.asStateFlow()
 
     private var inactivityTimerJob: Job? = null
+    private var toneGenerator: ToneGenerator? = null
 
     var onSpeechFinishedListener: ((String) -> Unit)? = null
     var onSpeechCompletedListener: (() -> Unit)? = null
@@ -109,6 +112,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val scope = CoroutineScope(Dispatchers.Main)
 
     init {
+        try {
+            toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
+        } catch (_: Exception) {}
         initTtsEngine()
         initSpeechRecognizer()
         setupSherpaListeners()
@@ -591,6 +597,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
 
         triggerHapticFeedback()
+        playListeningStartTone()
 
         // 1. Try On-Device ivrit.ai via Sherpa-ONNX if selected and ready
         if (_sttEngine.value == STT_IVRIT_ONNX && sherpaRecognizer.isModelReady()) {
@@ -770,6 +777,72 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         _isSpeaking.value = false
     }
 
+    fun playListeningStartTone() {
+        try {
+            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
+        } catch (_: Exception) {}
+    }
+
+    fun playSuccessChime() {
+        try {
+            toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 180)
+        } catch (_: Exception) {}
+    }
+
+    fun playErrorTone() {
+        try {
+            toneGenerator?.startTone(ToneGenerator.TONE_PROP_NACK, 220)
+        } catch (_: Exception) {}
+    }
+
+    fun triggerSuccessFeedback() {
+        playSuccessChime()
+        triggerDoublePulseHaptic()
+    }
+
+    fun triggerErrorFeedback() {
+        playErrorTone()
+        triggerLongHaptic()
+    }
+
+    fun triggerDoublePulseHaptic() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                val timings = longArrayOf(0, 40, 60, 40)
+                val amplitudes = intArrayOf(0, 180, 0, 220)
+                vibrator?.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+                triggerHapticFeedback()
+            }
+        } catch (_: Exception) {
+            triggerHapticFeedback()
+        }
+    }
+
+    fun triggerLongHaptic() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                vibrator?.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                triggerHapticFeedback()
+            }
+        } catch (_: Exception) {
+            triggerHapticFeedback()
+        }
+    }
+
     private fun triggerHapticFeedback() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -796,5 +869,9 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         isNativeListening = false
         tts?.stop()
         tts?.shutdown()
+        try {
+            toneGenerator?.release()
+            toneGenerator = null
+        } catch (_: Exception) {}
     }
 }

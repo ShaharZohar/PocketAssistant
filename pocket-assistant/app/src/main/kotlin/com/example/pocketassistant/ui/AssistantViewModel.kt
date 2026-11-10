@@ -11,6 +11,11 @@ import com.example.pocketassistant.data.ClaudeControllerConfig
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.OllamaService
 import com.example.pocketassistant.data.SystemProcessesResponse
+import com.example.pocketassistant.service.TaskMonitorService
+import com.example.pocketassistant.service.TaskStateHub
+import com.example.pocketassistant.voice.DevOpsAction
+import com.example.pocketassistant.voice.DevOpsCommand
+import com.example.pocketassistant.voice.DevOpsVoiceSummarizer
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -232,6 +237,35 @@ class AssistantViewModel @JvmOverloads constructor(
         submitPrompt(prompt, voiceManager = voiceManager, isAvatarMode = false, isVoiceInput = false)
     }
 
+    fun executeDevOpsVoiceCommand(command: DevOpsCommand, voiceManager: VoiceManager? = null) {
+        val lang = voiceManager?.sttLanguage?.value ?: "en"
+        val confirmation = if (lang == VoiceManager.STT_LANG_HEBREW || lang == "iw") {
+            command.spokenConfirmationHe
+        } else {
+            command.spokenConfirmationEn
+        }
+
+        voiceManager?.playListeningStartTone()
+        voiceManager?.feedTokenToSpeech(confirmation)
+        voiceManager?.flushRemainingSpeech()
+
+        when (command.action) {
+            DevOpsAction.CANCEL_TASK -> {
+                cancelCurrentTask(voiceManager)
+            }
+            DevOpsAction.CLEAN_SCRATCH -> {
+                clearChat(voiceManager)
+            }
+            DevOpsAction.RUN_TESTS,
+            DevOpsAction.BUILD_APK,
+            DevOpsAction.GIT_STATUS,
+            DevOpsAction.DEPLOY_APP -> {
+                setMode(AssistantMode.CLAUDE_CODE)
+                submitPrompt(command.executionPrompt, voiceManager = voiceManager, isAvatarMode = false, isVoiceInput = true)
+            }
+        }
+    }
+
     private fun getRolePresetPrompt(presetId: String, customPrompt: String): String {
         return when (presetId) {
             "clean_cli" -> "Behave as a clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git history, or the Zull assistant project unless explicitly asked."
@@ -286,6 +320,15 @@ class AssistantViewModel @JvmOverloads constructor(
         syncOllamaModels()
         checkServicesStatus()
         fetchSystemProcesses()
+        observeExternalCancelRequests()
+    }
+
+    private fun observeExternalCancelRequests() {
+        viewModelScope.launch {
+            TaskStateHub.cancelRequested.collect {
+                cancelCurrentTask()
+            }
+        }
     }
 
     private fun loadInitialSessions() {
@@ -676,6 +719,7 @@ class AssistantViewModel @JvmOverloads constructor(
         _thinkingStatus.value = ""
         _avatarVisualState.value = AvatarVisualState.IDLE
         _avatarEmotion.value = AvatarEmotion.NEUTRAL
+        TaskMonitorService.cancelTask(getApplication())
     }
 
     fun submitPrompt(
@@ -734,6 +778,14 @@ class AssistantViewModel @JvmOverloads constructor(
         val assistantMessageIndex = _messages.value.size
         _messages.value = _messages.value + DisplayMessage("Zull", "", modelName = currentModel)
 
+        // Start background foreground service for notification tracking
+        TaskMonitorService.startTask(
+            context = getApplication(),
+            prompt = prompt,
+            model = "Zull ($currentModel)",
+            sessionId = _currentSessionId.value
+        )
+
         try {
             ollamaService.streamChat(
                 hostIp = _hostIp.value,
@@ -754,7 +806,13 @@ class AssistantViewModel @JvmOverloads constructor(
             }
             voiceManager?.flushRemainingSpeech()
             chatHistory.add(ChatMessage(role = "assistant", content = assistantReply))
+            TaskMonitorService.finishTask(
+                context = getApplication(),
+                summary = assistantReply.take(160).ifBlank { "Zull response complete." },
+                isSuccess = true
+            )
         } catch (e: CancellationException) {
+            TaskMonitorService.cancelTask(getApplication())
             // User paused/stopped: preserve whatever response was streamed so far!
             val updatedList = _messages.value.toMutableList()
             if (assistantMessageIndex < updatedList.size) {
@@ -778,6 +836,7 @@ class AssistantViewModel @JvmOverloads constructor(
                 "Chat Error: ${e.message ?: "Unknown error"}"
             }
             addAlert("Zull", errorSummary)
+            TaskMonitorService.finishTask(getApplication(), summary = errorSummary, isSuccess = false)
 
             val updatedList = _messages.value.toMutableList()
             val msg = if (assistantReply.isNotBlank()) {
@@ -817,6 +876,14 @@ class AssistantViewModel @JvmOverloads constructor(
         )
         fetchSystemProcesses()
 
+        // Start background foreground service for notification tracking and wake-lock guarantee
+        TaskMonitorService.startTask(
+            context = getApplication(),
+            prompt = prompt,
+            model = config.modelShortName,
+            sessionId = currentSessId
+        )
+
         try {
             claudeService.streamClaudeTask(
                 hostIp = _hostIp.value,
@@ -843,6 +910,7 @@ class AssistantViewModel @JvmOverloads constructor(
                             accumulatedThinking += piece
                             _thinkingStatus.value = "💭 Claude Reasoning & Planning..."
                             _avatarVisualState.value = AvatarVisualState.THINKING
+                            TaskMonitorService.updateProgress(getApplication(), tool = "Reasoning", step = "Formulating Plan")
                         }
                     }
                     "tool_use" -> {
@@ -855,6 +923,7 @@ class AssistantViewModel @JvmOverloads constructor(
                         accumulatedSteps.add(SubagentStep(type = stepType, name = tool, description = displayInput))
                         _thinkingStatus.value = "⚡ $tool executing..."
                         _avatarVisualState.value = AvatarVisualState.THINKING
+                        TaskMonitorService.updateProgress(getApplication(), tool = tool, step = displayInput.ifBlank { "Executing..." })
                     }
                     "subagent" -> {
                         val agentName = event.subagent ?: "Subagent"
@@ -862,17 +931,25 @@ class AssistantViewModel @JvmOverloads constructor(
                         accumulatedSteps.add(SubagentStep(type = "subagent", name = agentName, description = stepDesc))
                         _thinkingStatus.value = "🤖 $agentName: $stepDesc"
                         _avatarVisualState.value = AvatarVisualState.THINKING
+                        TaskMonitorService.updateProgress(getApplication(), tool = agentName, step = stepDesc)
                     }
                     "flow_step" -> {
                         val tool = event.tool ?: "Claude"
                         val step = event.step ?: "Executing..."
                         _thinkingStatus.value = "⚡ $tool: $step"
+                        TaskMonitorService.updateProgress(getApplication(), tool = tool, step = step)
                     }
                     "heartbeat" -> {
                         val secs = event.elapsed_seconds ?: 0
                         val tool = event.active_tool ?: ""
                         val step = event.active_step ?: ""
                         _thinkingStatus.value = if (step.isNotBlank()) "⚡ Claude: $step (${secs}s)" else if (tool.isNotBlank()) "⚡ Claude [$tool] (${secs}s)" else "⚡ Claude reasoning (${secs}s)..."
+                        TaskMonitorService.updateProgress(
+                            getApplication(),
+                            tool = tool.ifBlank { "Claude" },
+                            step = step.ifBlank { "Processing..." },
+                            elapsedSeconds = secs
+                        )
                     }
                     "stdout" -> {
                         claudeOutput += event.text ?: ""
@@ -886,8 +963,13 @@ class AssistantViewModel @JvmOverloads constructor(
                         val (allSteps, cleanResponse) = parseStepsAndCleanContent(claudeOutput, accumulatedSteps)
                         _avatarVisualState.value = AvatarVisualState.SPEAKING
                         _avatarLastSpoken.value = cleanResponse
-                        voiceManager?.feedTokenToSpeech(cleanResponse)
+
+                        val lang = voiceManager?.sttLanguage?.value ?: "en"
+                        val spokenSummary = DevOpsVoiceSummarizer.summarizeOutcome(prompt, claudeOutput, event.result, language = lang)
+                        voiceManager?.feedTokenToSpeech(spokenSummary)
+                        voiceManager?.triggerSuccessFeedback()
                         fetchSystemProcesses()
+                        TaskMonitorService.finishTask(getApplication(), summary = spokenSummary, isSuccess = true)
                     }
                     "error" -> {
                         taskCompletedOrFailed = true
@@ -896,8 +978,13 @@ class AssistantViewModel @JvmOverloads constructor(
                         claudeOutput = if (claudeOutput.isBlank()) errMsg else "$claudeOutput\n\n$errMsg"
                         _avatarVisualState.value = AvatarVisualState.SPEAKING
                         _avatarLastSpoken.value = errMsg
-                        voiceManager?.feedTokenToSpeech("Task stopped with an error.")
+
+                        val lang = voiceManager?.sttLanguage?.value ?: "en"
+                        val errSummary = if (lang == VoiceManager.STT_LANG_HEBREW || lang == "iw") "הרצת המשימה נעצרה עם שגיאה." else "Task stopped with an error."
+                        voiceManager?.feedTokenToSpeech(errSummary)
+                        voiceManager?.triggerErrorFeedback()
                         fetchSystemProcesses()
+                        TaskMonitorService.finishTask(getApplication(), summary = event.message ?: errSummary, isSuccess = false)
                     }
                 }
 
@@ -921,6 +1008,7 @@ class AssistantViewModel @JvmOverloads constructor(
             voiceManager?.flushRemainingSpeech()
         } catch (e: CancellationException) {
             taskCompletedOrFailed = true
+            TaskMonitorService.cancelTask(getApplication())
             val cutText = if (claudeOutput.isNotBlank()) {
                 "$claudeOutput\n\n🛑 [Command execution stopped by user]"
             } else {
@@ -963,6 +1051,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     "Relay Error: ${e.message ?: "Connection error"}"
             }
             addAlert("Claude", errorSummary)
+            TaskMonitorService.finishTask(getApplication(), summary = errorSummary, isSuccess = false)
 
             val finalMsg = if (claudeOutput.isNotBlank()) {
                 "$claudeOutput\n\n⚠️ [Interrupted: $errorSummary]"
@@ -991,6 +1080,7 @@ class AssistantViewModel @JvmOverloads constructor(
             // Anti-Hang Final Guarantee: Ensure message is NEVER left in isExecuting = true!
             if (!taskCompletedOrFailed && messageIndex < _messages.value.size) {
                 taskCompletedOrFailed = true
+                TaskMonitorService.finishTask(getApplication(), summary = "Task finished.", isSuccess = true)
                 val updatedList = _messages.value.toMutableList()
                 val currentMsg = updatedList[messageIndex]
                 val (allSteps, cleanContent) = parseStepsAndCleanContent(currentMsg.content, currentMsg.subagentSteps)

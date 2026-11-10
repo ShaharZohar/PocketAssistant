@@ -189,17 +189,104 @@ def finalize_master_plan(status, exit_code, summary="", session_id="default"):
         except Exception:
             pass
 
+ACTIVE_TERMINAL_SESSIONS = set()
+TERMINAL_LOCK = threading.Lock()
+
+def is_terminal_viewer_running(session_id: str) -> bool:
+    """Checks if a terminal viewer process or window for this session is already running."""
+    if sys.platform != 'darwin':
+        return False
+    clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+    with TERMINAL_LOCK:
+        in_memory = clean_id in ACTIVE_TERMINAL_SESSIONS
+
+    # 1. Check if tail or viewer process for this session is actively running
+    try:
+        res = subprocess.run(
+            f"pgrep -f 'scratch/sessions/{clean_id}'",
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=2
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            with TERMINAL_LOCK:
+                ACTIVE_TERMINAL_SESSIONS.add(clean_id)
+            return True
+        elif res.returncode == 1:
+            # Process definitely not running
+            with TERMINAL_LOCK:
+                ACTIVE_TERMINAL_SESSIONS.discard(clean_id)
+            return False
+    except Exception:
+        pass
+
+    # 2. Check if Terminal window exists via AppleScript if in memory
+    if in_memory:
+        try:
+            osa = f'''tell application "Terminal"
+    if not (exists (windows)) then return "0"
+    repeat with w in windows
+        try
+            set wTitle to name of w
+            set tabTitles to ""
+            try
+                set tabTitles to custom title of tabs of w as string
+            end try
+            if (wTitle contains "ClaudeCode_Session_{clean_id}") or (tabTitles contains "ClaudeCode_Session_{clean_id}") then
+                return "1"
+            end if
+        end try
+    end repeat
+    return "0"
+end tell'''
+            res = subprocess.run(['osascript', '-e', osa], capture_output=True, text=True, timeout=2)
+            if res.returncode == 0:
+                out = res.stdout.strip()
+                if out == "1":
+                    return True
+                elif out == "0":
+                    with TERMINAL_LOCK:
+                        ACTIVE_TERMINAL_SESSIONS.discard(clean_id)
+                    return False
+        except Exception:
+            pass
+
+    return in_memory
+
 def open_laptop_terminal(session_id: str, prompt: str, workspace: str):
-    """Opens a clean macOS Terminal window displaying live output for the session via LaunchServices and AppleScript."""
+    """Opens a clean macOS Terminal window displaying live output for the session via LaunchServices and AppleScript.
+    Reuses existing window if already open for this session."""
     if sys.platform != 'darwin':
         return
     try:
         clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
         session_dir = get_session_dir(clean_id)
         log_file = get_session_log_file(clean_id)
+        timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
+
+        # If terminal viewer is already running for this session, reuse it!
+        if is_terminal_viewer_running(clean_id):
+            print(f"[Claude Relay] Terminal viewer already running for session '{clean_id}'. Reusing existing window.")
+            with open(log_file, 'a', encoding='utf-8') as f:
+                f.write(f"\n\n{'='*64}\n")
+                f.write(f"⚡ [New Message]: {prompt}\n")
+                f.write(f"   Session:   {clean_id}\n")
+                f.write(f"   Timestamp: {timestamp}\n")
+                f.write(f"{'='*64}\n\n")
+            return
+
+        # Ensure session log exists
         if not os.path.exists(log_file):
             with open(log_file, 'w', encoding='utf-8') as f:
-                f.write(f"=== Claude Code Session {clean_id} ===\nWorkspace: {workspace}\nPrompt: {prompt}\nStarted: {time.strftime('%Y-%m-%d %H:%M:%S')}\n==================================================\n\n")
+                f.write(f"=== Claude Code Session {clean_id} ===\nWorkspace: {workspace}\nPrompt: {prompt}\nStarted: {timestamp}\n==================================================\n\n")
+        else:
+            with open(log_file, 'a', encoding='utf-8') as f:
+                f.write(f"\n\n{'='*64}\n")
+                f.write(f"⚡ [Session Re-opened]: {clean_id}\n")
+                f.write(f"   Prompt:    {prompt}\n")
+                f.write(f"   Timestamp: {timestamp}\n")
+                f.write(f"{'='*64}\n\n")
 
         # Native macOS .command executable file
         viewer_script = os.path.join(session_dir, 'viewer.command')
@@ -225,6 +312,10 @@ def open_laptop_terminal(session_id: str, prompt: str, workspace: str):
     do script "bash '{viewer_script}'"
 end tell'''
             subprocess.run(['osascript', '-e', osa], capture_output=True, timeout=5)
+
+        with TERMINAL_LOCK:
+            ACTIVE_TERMINAL_SESSIONS.add(clean_id)
+        print(f"[Claude Relay] Opened live terminal window for session '{clean_id}'.")
     except Exception as e:
         print(f"[Claude Relay] Note: could not open laptop terminal: {e}")
 
@@ -234,6 +325,9 @@ def close_laptop_terminal(session_id: str):
         return
     try:
         clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+        with TERMINAL_LOCK:
+            ACTIVE_TERMINAL_SESSIONS.discard(clean_id)
+
         # 1. Kill any tail or viewer processes for this session first so Terminal has no running child process
         subprocess.run(f"pkill -9 -f 'scratch/sessions/{clean_id}' 2>/dev/null", shell=True, capture_output=True, timeout=3)
         # 2. Close matching Terminal window without prompt (saving no)
@@ -241,13 +335,19 @@ def close_laptop_terminal(session_id: str):
     set winList to every window
     repeat with w in winList
         try
-            if (name of w contains "ClaudeCode_Session_{clean_id}") or (name of w contains "{clean_id}") or (custom title of w contains "ClaudeCode_Session_{clean_id}") then
+            set wTitle to name of w
+            set tabTitles to ""
+            try
+                set tabTitles to custom title of tabs of w as string
+            end try
+            if (wTitle contains "ClaudeCode_Session_{clean_id}") or (wTitle contains "{clean_id}") or (tabTitles contains "ClaudeCode_Session_{clean_id}") or (tabTitles contains "{clean_id}") then
                 close w saving no
             end if
         end try
     end repeat
 end tell'''
         subprocess.run(['osascript', '-e', osa], capture_output=True, timeout=5)
+        print(f"[Claude Relay] Closed terminal window for session '{clean_id}'.")
     except Exception as e:
         print(f"[Claude Relay] Note: could not close laptop terminal: {e}")
 
@@ -628,7 +728,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif self.path in ('/health', '/api/health'):
-            claude_installed = shutil.which('claude') is not None
+            user_claude = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude")
+            claude_installed = (shutil.which('claude') is not None) or os.path.exists(user_claude)
             response = {
                 'status': 'online',
                 'claude_available': claude_installed,
@@ -1247,6 +1348,14 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
             session_id = data.get('session_id') or str(uuid.uuid4())[:8]
             open_terminal = data.get('open_terminal', True)
+            clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+            # Multi-tasking investigation or small ephemeral task: auto-close its terminal when done
+            close_on_finish = (
+                bool(data.get('close_on_finish', False))
+                or bool(data.get('is_subtask', False))
+                or str(data.get('task_type', '')).lower() in ('investigation', 'subtask', 'temporary', 'ephemeral')
+                or any(clean_id.startswith(p) for p in ('subtask_', 'investigate_', 'investigation_', 'temp_'))
+            )
 
             # STRICT SANDBOX ENFORCEMENT: Scope workspace cleanly.
             # Default is the dedicated session scratch folder so all plans, tasks, CLAUDE.md and output
@@ -1617,6 +1726,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     ACTIVE_TASK["is_running"] = False
                     ACTIVE_TASK["active_tool"] = "Idle"
                     ACTIVE_TASK["active_step"] = "Completed"
+
+                # Multi-tasking investigation or small ephemeral task: close its terminal when done
+                # Otherwise, persistent chat sessions keep their terminal open for subsequent messages
+                if close_on_finish and open_terminal:
+                    print(f"[Claude Relay] Multi-tasking investigation/subtask finished for session '{clean_id}'. Closing terminal.")
+                    close_laptop_terminal(clean_id)
         else:
             self.send_response(404)
             self._send_cors_headers()

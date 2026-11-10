@@ -201,5 +201,39 @@ class TestClaudeRelayServer(unittest.TestCase):
 
         claude_relay_server.SESSIONS_SCRATCH_DIR = orig_sessions_dir
 
+    def test_terminal_session_reuse_and_logging(self):
+        orig_sessions_dir = claude_relay_server.SESSIONS_SCRATCH_DIR
+        test_sessions_dir = os.path.join(self.test_dir.name, "sessions")
+        claude_relay_server.SESSIONS_SCRATCH_DIR = test_sessions_dir
+
+        sess_id = "test_reuse_sess_456"
+        log_file = claude_relay_server.get_session_log_file(sess_id)
+
+        # Mark session as having an active terminal viewer
+        with claude_relay_server.TERMINAL_LOCK:
+            claude_relay_server.ACTIVE_TERMINAL_SESSIONS.add(sess_id)
+
+        # Call open_laptop_terminal for message 1
+        claude_relay_server.open_laptop_terminal(sess_id, "Message 1: analyze repo", self.test_dir.name)
+        self.assertTrue(os.path.exists(log_file))
+        with open(log_file, "r", encoding="utf-8") as f:
+            content1 = f.read()
+        self.assertIn("Message 1: analyze repo", content1)
+
+        # Call open_laptop_terminal for message 2 in the same session (should reuse window and append banner)
+        claude_relay_server.open_laptop_terminal(sess_id, "Message 2: run tests", self.test_dir.name)
+        with open(log_file, "r", encoding="utf-8") as f:
+            content2 = f.read()
+        self.assertIn("Message 1: analyze repo", content2)
+        self.assertIn("Message 2: run tests", content2)
+        self.assertIn("⚡ [New Message]: Message 2: run tests", content2)
+
+        # Verify close_laptop_terminal discards session from active set
+        claude_relay_server.close_laptop_terminal(sess_id)
+        with claude_relay_server.TERMINAL_LOCK:
+            self.assertNotIn(sess_id, claude_relay_server.ACTIVE_TERMINAL_SESSIONS)
+
+        claude_relay_server.SESSIONS_SCRATCH_DIR = orig_sessions_dir
+
 if __name__ == '__main__':
     unittest.main()

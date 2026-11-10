@@ -94,13 +94,20 @@ fun AssistantScreen(
         }
     }
 
-    // In Chat: after voice recognition ended, put text into the message field and wait for user to send.
-    // Do NOT auto-submit.
+    // In Chat: after voice recognition ended:
+    // Check if it's a Voice DevOps command (e.g. "Run tests", "Build app", "Hey Zull, git status")
+    // If so, auto-execute hands-free! Otherwise, put text into the message field.
     DisposableEffect(voiceManager) {
         voiceManager.onSpeechFinishedListener = { prompt ->
             if (prompt.isNotBlank()) {
                 val cleaned = prompt.trim()
-                textInput = if (textInput.isBlank()) cleaned else "${textInput.trim()} $cleaned"
+                val devOpsCommand = com.example.pocketassistant.voice.DevOpsVoiceCommandParser.parse(cleaned)
+                if (devOpsCommand != null) {
+                    textInput = ""
+                    viewModel.executeDevOpsVoiceCommand(devOpsCommand, voiceManager)
+                } else {
+                    textInput = if (textInput.isBlank()) cleaned else "${textInput.trim()} $cleaned"
+                }
             }
         }
         onDispose {

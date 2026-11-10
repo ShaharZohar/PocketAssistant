@@ -3,6 +3,7 @@ package com.example.pocketassistant
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -52,11 +53,16 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean -> }
 
+    private val requestNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted: Boolean -> }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         voiceManager = VoiceManager(this)
         checkAndRequestAudioPermission()
+        checkAndRequestNotificationPermission()
 
         // Match system bar colors to dark cosmic theme and ensure status icons are light (white)
         window.statusBarColor = android.graphics.Color.parseColor("#0F0C20")
@@ -69,7 +75,7 @@ class MainActivity : ComponentActivity() {
             PocketAssistantTheme {
                 val configuration = LocalConfiguration.current
                 val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                var selectedTab by remember { mutableStateOf(0) }
+                var selectedTab by remember { mutableStateOf(1) }
                 val continuousMode by voiceManager.isContinuousMode.collectAsState()
                 val coroutineScope = rememberCoroutineScope()
 
@@ -297,6 +303,18 @@ class MainActivity : ComponentActivity() {
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun checkAndRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 

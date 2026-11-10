@@ -101,11 +101,18 @@ fun AvatarScreen(
         viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
     }
 
-    // In AI Avatar: when voice recognition ends, auto-submit with isVoiceInput = true
+    // In AI Avatar: when voice recognition ends:
+    // If it's a Voice DevOps command, execute the DevOps pipeline!
+    // Otherwise, submit normal avatar prompt.
     DisposableEffect(voiceManager) {
         voiceManager.onSpeechFinishedListener = { prompt ->
             if (prompt.isNotBlank()) {
-                viewModel.submitPrompt(prompt, voiceManager, isAvatarMode = true, isVoiceInput = true)
+                val devOpsCommand = com.example.pocketassistant.voice.DevOpsVoiceCommandParser.parse(prompt)
+                if (devOpsCommand != null) {
+                    viewModel.executeDevOpsVoiceCommand(devOpsCommand, voiceManager)
+                } else {
+                    viewModel.submitPrompt(prompt, voiceManager, isAvatarMode = true, isVoiceInput = true)
+                }
             }
         }
         onDispose {
