@@ -43,6 +43,9 @@ class TaskMonitorService : Service() {
         const val EXTRA_IS_SUCCESS = "extra_is_success"
 
         fun startTask(context: Context, prompt: String, model: String = "Claude Code", sessionId: String = "") {
+            if (AppLifecycleTracker.isAppInForeground) {
+                return
+            }
             val intent = Intent(context, TaskMonitorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_PROMPT, prompt)
@@ -55,6 +58,9 @@ class TaskMonitorService : Service() {
         }
 
         fun updateProgress(context: Context, tool: String, step: String, elapsedSeconds: Int = 0) {
+            if (AppLifecycleTracker.isAppInForeground) {
+                return
+            }
             val intent = Intent(context, TaskMonitorService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_ACTIVE_TOOL, tool)
@@ -67,6 +73,10 @@ class TaskMonitorService : Service() {
         }
 
         fun finishTask(context: Context, summary: String, isSuccess: Boolean = true) {
+            if (AppLifecycleTracker.isAppInForeground) {
+                cancelTask(context)
+                return
+            }
             val intent = Intent(context, TaskMonitorService::class.java).apply {
                 action = ACTION_FINISH
                 putExtra(EXTRA_SUMMARY, summary)
@@ -83,6 +93,15 @@ class TaskMonitorService : Service() {
             }
             try {
                 context.startService(intent)
+            } catch (_: Exception) {}
+        }
+
+        fun cancelAllNotifications(context: Context) {
+            cancelTask(context)
+            try {
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.cancel(ONGOING_NOTIFICATION_ID)
+                notificationManager?.cancel(COMPLETION_NOTIFICATION_ID)
             } catch (_: Exception) {}
         }
     }
@@ -123,6 +142,11 @@ class TaskMonitorService : Service() {
                 }
             }
             ACTION_UPDATE -> {
+                if (AppLifecycleTracker.isAppInForeground) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 intent.getStringExtra(EXTRA_ACTIVE_TOOL)?.let { activeTool = it }
                 intent.getStringExtra(EXTRA_ACTIVE_STEP)?.let { activeStep = it }
                 elapsedSecs = intent.getIntExtra(EXTRA_ELAPSED_SECS, elapsedSecs)
@@ -137,9 +161,11 @@ class TaskMonitorService : Service() {
                 // 1. Demote and cancel ongoing notification
                 stopForeground(STOP_FOREGROUND_REMOVE)
 
-                // 2. Post heads-up completion alert notification
-                val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                notificationManager?.notify(COMPLETION_NOTIFICATION_ID, buildCompletionNotification(summary, isSuccess))
+                // 2. Post heads-up completion alert notification ONLY when app is in background
+                if (!AppLifecycleTracker.isAppInForeground) {
+                    val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    notificationManager?.notify(COMPLETION_NOTIFICATION_ID, buildCompletionNotification(summary, isSuccess))
+                }
 
                 // 3. Stop service
                 stopSelf()

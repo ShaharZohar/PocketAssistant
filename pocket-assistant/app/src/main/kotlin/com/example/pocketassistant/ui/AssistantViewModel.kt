@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -121,13 +122,17 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _currentSessionId = MutableStateFlow<String>("")
     val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
 
-    // Default to Emulator host (10.0.2.2) if on emulator, or Tailscale IP (100.99.93.43) if on physical device
+    // Claude Code CLI Remote Controller State & Network Preferences
+    private val claudePrefs = application.getSharedPreferences("claude_controller_prefs", Context.MODE_PRIVATE)
+
+    // Default to Emulator host (10.0.2.2) if on emulator, saved IP, or Wi-Fi LAN IP (192.168.68.105)
     private val _hostIp = MutableStateFlow(
-        if (android.os.Build.FINGERPRINT.contains("generic") ||
+        claudePrefs.getString("saved_host_ip", null) ?: if (
+            android.os.Build.FINGERPRINT.contains("generic") ||
             android.os.Build.MODEL.contains("sdk") ||
             android.os.Build.HARDWARE.contains("ranchu") ||
             android.os.Build.HARDWARE.contains("goldfish")
-        ) "10.0.2.2" else "100.99.93.43"
+        ) "10.0.2.2" else "192.168.68.105"
     )
     val hostIp: StateFlow<String> = _hostIp.asStateFlow()
 
@@ -153,8 +158,6 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _isSyncingModels = MutableStateFlow(false)
     val isSyncingModels: StateFlow<Boolean> = _isSyncingModels.asStateFlow()
 
-    // Claude Code CLI Remote Controller State
-    private val claudePrefs = application.getSharedPreferences("claude_controller_prefs", Context.MODE_PRIVATE)
     private val _claudeConfig = MutableStateFlow(loadPersistedClaudeConfig())
     val claudeConfig: StateFlow<ClaudeControllerConfig> = _claudeConfig.asStateFlow()
 
@@ -495,6 +498,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
     fun setHostIp(ip: String) {
         _hostIp.value = ip
+        claudePrefs.edit().putString("saved_host_ip", ip).apply()
         syncOllamaModels()
         checkServicesStatus()
     }
@@ -528,22 +532,32 @@ class AssistantViewModel @JvmOverloads constructor(
             val timestamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
 
             var workingIp = _hostIp.value
-            var ollamaRes = ollamaService.fetchInstalledModels(workingIp)
-            var claudeRes = claudeService.checkHealth(workingIp)
+            var ollamaRes = withTimeoutOrNull(3000L) {
+                ollamaService.fetchInstalledModels(workingIp)
+            } ?: Result.failure(Exception("Timeout connecting to $workingIp:8765"))
 
-            // Auto-detect reachable IP across Tailscale, Wi-Fi LAN, Emulator, or USB
+            var claudeRes = withTimeoutOrNull(3000L) {
+                claudeService.checkHealth(workingIp)
+            } ?: Result.failure(Exception("Timeout connecting to $workingIp:8765"))
+
+            // Auto-detect reachable IP across Wi-Fi LAN, Reverse ADB, Tailscale, or Emulator
             if (ollamaRes.isFailure && claudeRes.isFailure) {
-                val candidates = listOf("100.99.93.43", "192.168.68.105", "10.218.75.9", "10.0.2.2", "127.0.0.1").filter { it != workingIp }
+                val candidates = listOf("192.168.68.105", "127.0.0.1", "100.99.93.43", "10.0.2.2").filter { it != workingIp }
                 for (candidate in candidates) {
-                    val testClaude = claudeService.checkHealth(candidate)
-                    if (testClaude.isSuccess) {
+                    val testClaude = withTimeoutOrNull(2500L) {
+                        claudeService.checkHealth(candidate)
+                    }
+                    if (testClaude?.isSuccess == true) {
                         workingIp = candidate
                         _hostIp.value = candidate
+                        claudePrefs.edit().putString("saved_host_ip", candidate).apply()
                         claudeRes = testClaude
                         ollamaRes = ollamaService.fetchInstalledModels(candidate)
                         break
                     }
                 }
+            } else if (ollamaRes.isSuccess || claudeRes.isSuccess) {
+                claudePrefs.edit().putString("saved_host_ip", workingIp).apply()
             }
 
             val ollamaOnline = ollamaRes.isSuccess

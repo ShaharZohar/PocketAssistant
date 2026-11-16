@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -91,30 +92,33 @@ fun ModelSelectorDropdown(
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.Start
     ) {
         var expandedModelMenu by remember { mutableStateOf(false) }
 
         Box {
             Surface(
                 color = Color(0x22FFFFFF),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, Color(0x337C4DFF)),
                 modifier = Modifier.clickable { expandedModelMenu = true }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🧠 Model: ", fontSize = 11.5.sp, color = Color(0xAAFFFFFF))
+                    Text("🧠 ", fontSize = 11.5.sp)
                     Text(
-                        selectedModel,
+                        text = selectedModel,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00E5FF)
+                        color = Color(0xFF00E5FF),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.width(3.dp))
-                    Text("▼", fontSize = 9.sp, color = Color(0xAAFFFFFF))
+                    Text("▼", fontSize = 8.5.sp, color = Color(0xAAFFFFFF))
                 }
             }
 
@@ -155,16 +159,16 @@ fun ModelSelectorDropdown(
             }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
         IconButton(
             onClick = onSync,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(26.dp)
         ) {
             if (isSyncing) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.5.dp,
                     color = Color(0xFF00E5FF)
                 )
             } else {
@@ -172,7 +176,7 @@ fun ModelSelectorDropdown(
                     Icons.Default.Refresh,
                     contentDescription = "Sync Models",
                     tint = Color(0xFF00E5FF),
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }

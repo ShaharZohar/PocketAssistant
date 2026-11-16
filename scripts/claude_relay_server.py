@@ -26,11 +26,13 @@ import socket
 import threading
 import subprocess
 import urllib.request
+import urllib.parse
 import http.server
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import web_search_engine
+import tts_service
 
 PORT = 8765
 HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
@@ -843,6 +845,10 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self._send_cors_headers()
                 self.end_headers()
                 self.wfile.write(err_body)
+        elif self.path.startswith('/api/tts/voices'):
+            self.handle_tts_voices()
+        elif self.path.startswith('/api/tts'):
+            self.handle_tts_get()
         else:
             not_found = b'{"error": "Not Found"}'
             self.send_response(404)
@@ -851,6 +857,103 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(not_found)
+
+    def handle_tts_voices(self):
+        voices_info = {
+            "default_male_hebrew": tts_service.VOICE_HEBREW_MALE,
+            "default_male_english": tts_service.VOICE_ENGLISH_MALE_DEFAULT,
+            "studio_male_english": tts_service.VOICE_ENGLISH_MALE_STUDIO,
+            "voices": [
+                {"id": "auto", "displayName": "✨ Auto-Detect (Avri / Guy)", "lang": "auto", "gender": "Male", "isNeural": True},
+                {"id": tts_service.VOICE_HEBREW_MALE, "displayName": "🇮🇱 עברית - אברי (Avri Male)", "lang": "he", "gender": "Male", "isNeural": True},
+                {"id": tts_service.VOICE_ENGLISH_MALE_DEFAULT, "displayName": "🇺🇸 English - Guy (Natural Male)", "lang": "en", "gender": "Male", "isNeural": True},
+                {"id": tts_service.VOICE_ENGLISH_MALE_STUDIO, "displayName": "🇺🇸 English - Christopher (Studio Male)", "lang": "en", "gender": "Male", "isNeural": True},
+            ]
+        }
+        body = json.dumps(voices_info).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_tts_get(self):
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        text = qs.get('text', [''])[0].strip()
+        voice = qs.get('voice', [None])[0]
+        rate = qs.get('rate', ['+0%'])[0]
+        pitch = qs.get('pitch', ['+0Hz'])[0]
+
+        if not text:
+            err = b'{"error": "Missing required \'text\' query parameter"}'
+            self.send_response(400)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(err)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(err)
+            return
+
+        try:
+            audio_bytes = tts_service.synthesize_speech(text, voice=voice, rate=rate, pitch=pitch)
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/mpeg')
+            self.send_header('Content-Length', str(len(audio_bytes)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(audio_bytes)
+        except Exception as e:
+            err = json.dumps({"error": f"TTS synthesis failed: {str(e)}"}).encode('utf-8')
+            self.send_response(500)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(err)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(err)
+
+    def handle_tts_post(self):
+        content_length = int(self.headers.get('Content-Length', 0))
+        raw_body = self.rfile.read(content_length)
+        try:
+            payload = json.loads(raw_body.decode('utf-8'))
+        except Exception:
+            payload = {}
+
+        text = str(payload.get('text', '')).strip()
+        voice = payload.get('voice')
+        rate = str(payload.get('rate', '+0%'))
+        pitch = str(payload.get('pitch', '+0Hz'))
+
+        if not text:
+            err = b'{"error": "Missing or empty \'text\' in JSON payload"}'
+            self.send_response(400)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(err)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(err)
+            return
+
+        try:
+            audio_bytes = tts_service.synthesize_speech(text, voice=voice, rate=rate, pitch=pitch)
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/mpeg')
+            self.send_header('Content-Length', str(len(audio_bytes)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(audio_bytes)
+        except Exception as e:
+            err = json.dumps({"error": f"TTS synthesis failed: {str(e)}"}).encode('utf-8')
+            self.send_response(500)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(err)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(err)
 
     def handle_ollama_chat_streaming(self, body):
         try:
@@ -1326,6 +1429,10 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
+
+        # 2.6 Neural Text-To-Speech Synthesis
+        elif self.path.startswith('/api/tts'):
+            self.handle_tts_post()
 
         # 3. Claude Code Task Streamer (Clean Scratch Sandbox with live flow & terminal events)
         elif self.path == '/api/claude':

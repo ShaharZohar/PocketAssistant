@@ -299,22 +299,27 @@ fun AvatarScreen(
                         isSyncing = isSyncingModels,
                         onSelectModel = { viewModel.setOllamaModel(it) },
                         onSync = { viewModel.syncOllamaModels() },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(
                             onClick = {
                                 viewModel.fetchSystemProcesses()
                                 showProcessGraphDialog = true
-                            }
+                            },
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Terminal,
                                 contentDescription = "Live Process Map",
-                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF)
+                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
@@ -322,42 +327,48 @@ fun AvatarScreen(
                             onClick = {
                                 viewModel.checkServicesStatus()
                                 showHealthDialog = true
-                            }
+                            },
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Check Services Status",
-                                tint = if (serviceHealth.ollamaOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
+                                tint = if (serviceHealth.ollamaOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
                         IconButton(
-                            onClick = { showClearConfirmDialog = true }
+                            onClick = { showClearConfirmDialog = true },
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
                                 contentDescription = "Clear Chat",
-                                tint = Color(0xCCFFFFFF)
+                                tint = Color(0xCCFFFFFF),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
                         IconButton(
-                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode }
+                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Hearing,
                                 contentDescription = "Hands-free Mode",
-                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF)
+                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         Surface(
                             color = Color(0x33FFFFFF),
                             shape = CircleShape,
                             border = BorderStroke(1.dp, Color(0x44FFFFFF)),
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(32.dp)
                                 .clickable { showSettingsDialog = true }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -365,7 +376,7 @@ fun AvatarScreen(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = "Settings",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -512,28 +523,25 @@ fun AvatarScreen(
                 )
             }
 
-            // State Title
-            Text(
-                text = when {
-                    effectiveState == AvatarVisualState.LISTENING -> {
-                        if (spokenText.isBlank()) "Listening..."
-                        else "Listening: \"$spokenText\""
-                    }
-                    effectiveState == AvatarVisualState.THINKING -> thinkingStatus.ifBlank { "Consulting AI..." }
-                    effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
-                    else -> "Ready"
-                },
-                color = when {
-                    effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
-                    effectiveState == AvatarVisualState.THINKING -> Color(0xFF00E5FF)
-                    effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
-                    else -> Color(0xAAFFFFFF)
-                },
-                fontSize = if (isLandscape) 11.5.sp else 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = if (isLandscape) 2.dp else 8.dp)
-            )
+            // State Title: Only shown when NOT processing/thinking to prevent duplicate alerts
+            if (!isProcessing && effectiveState != AvatarVisualState.THINKING) {
+                Text(
+                    text = when {
+                        effectiveState == AvatarVisualState.LISTENING -> "Listening..."
+                        effectiveState == AvatarVisualState.SPEAKING -> "Speaking ($activeAgent)..."
+                        else -> "Ready"
+                    },
+                    color = when {
+                        effectiveState == AvatarVisualState.LISTENING -> Color(0xFFFF5252)
+                        effectiveState == AvatarVisualState.SPEAKING -> Color(0xFF00FF7F)
+                        else -> Color(0xAAFFFFFF)
+                    },
+                    fontSize = if (isLandscape) 11.5.sp else 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = if (isLandscape) 2.dp else 8.dp)
+                )
+            }
 
             // Holographic Speech Bubble Card (Always clean, no raw errors)
             val accentColor = Color(0xFF00E5FF)

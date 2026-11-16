@@ -38,8 +38,6 @@ fun AppSettingsDialog(
     val coroutineScope = rememberCoroutineScope()
 
     var tempIp by remember { mutableStateOf(currentIp) }
-    val currentSttEngine by voiceManager.sttEngine.collectAsState()
-    var tempSttEngine by remember(currentSttEngine) { mutableStateOf(currentSttEngine) }
     val sttLanguage by voiceManager.sttLanguage.collectAsState()
 
     val availableVoices by voiceManager.availableVoices.collectAsState()
@@ -51,10 +49,6 @@ fun AppSettingsDialog(
     var tempPitch by remember(currentPitch) { mutableFloatStateOf(currentPitch) }
     var tempVoice by remember(selectedVoice) { mutableStateOf(selectedVoice) }
     var expandedVoiceMenu by remember { mutableStateOf(false) }
-
-    val sherpaDownloadProgress by voiceManager.sherpaRecognizer.downloadProgress.collectAsState()
-    var isSherpaModelReady by remember { mutableStateOf(voiceManager.sherpaRecognizer.isModelReady()) }
-    var isDownloadingModel by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -86,16 +80,16 @@ fun AppSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     SuggestionChip(
-                        onClick = { tempIp = "100.99.93.43" },
-                        label = { Text("Tailscale", fontSize = 11.sp) }
-                    )
-                    SuggestionChip(
                         onClick = { tempIp = "192.168.68.105" },
                         label = { Text("Wi-Fi LAN", fontSize = 11.sp) }
                     )
                     SuggestionChip(
-                        onClick = { tempIp = "10.0.2.2" },
-                        label = { Text("Emulator", fontSize = 11.sp) }
+                        onClick = { tempIp = "100.99.93.43" },
+                        label = { Text("Tailscale", fontSize = 11.sp) }
+                    )
+                    SuggestionChip(
+                        onClick = { tempIp = "127.0.0.1" },
+                        label = { Text("ADB Reverse", fontSize = 11.sp) }
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -268,27 +262,18 @@ fun AppSettingsDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    "🎤 Voice Recognition (STT)",
+                    "🎤 Voice Recognition Language (STT)",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Select speech input language & recognition engine:",
+                    "Uses native Android speech recognition with instant bilingual support:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-
-                // Primary Language Selection
-                Text(
-                    "Speech Input Language",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -322,175 +307,6 @@ fun AppSettingsDialog(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    "Recognition Engine",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Option 1: Native Bilingual Auto-Detect
-                val isAutoSelected = tempSttEngine == VoiceManager.STT_AUTO
-                Surface(
-                    color = if (isAutoSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isAutoSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clickable {
-                            tempSttEngine = VoiceManager.STT_AUTO
-                            voiceManager.setSttEngine(VoiceManager.STT_AUTO)
-                        }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = isAutoSelected,
-                                    onClick = {
-                                        tempSttEngine = VoiceManager.STT_AUTO
-                                        voiceManager.setSttEngine(VoiceManager.STT_AUTO)
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    "✨ Auto Bilingual (Google / Samsung)",
-                                    fontWeight = if (isAutoSelected) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    "Recommended",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            "Instant, zero downloads. Simultaneously auto-detects Hebrew and English speech.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(start = 38.dp)
-                        )
-                    }
-                }
-
-                // Option 2: On-Device ivrit.ai via Sherpa-ONNX
-                val isSherpaSelected = tempSttEngine == VoiceManager.STT_IVRIT_ONNX
-                Surface(
-                    color = if (isSherpaSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSherpaSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clickable {
-                            tempSttEngine = VoiceManager.STT_IVRIT_ONNX
-                            voiceManager.setSttEngine(VoiceManager.STT_IVRIT_ONNX)
-                        }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = isSherpaSelected,
-                                    onClick = {
-                                        tempSttEngine = VoiceManager.STT_IVRIT_ONNX
-                                        voiceManager.setSttEngine(VoiceManager.STT_IVRIT_ONNX)
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    "🔒 ivrit.ai On-Device (Sherpa-ONNX)",
-                                    fontWeight = if (isSherpaSelected) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                            if (isSherpaModelReady) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = "Ready",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Ready", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-                        Text(
-                            "100% offline, zero-cloud transcription on phone's CPU (~70MB streaming Zipformer).",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(start = 38.dp)
-                        )
-
-                        // If ivrit.ai is chosen and model is not ready, show single-tap download
-                        if (!isSherpaModelReady) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            if (isDownloadingModel) {
-                                val progress = sherpaDownloadProgress ?: 0f
-                                Column(modifier = Modifier.padding(start = 38.dp)) {
-                                    LinearProgressIndicator(
-                                        progress = { progress },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        "Downloading ivrit.ai model: ${(progress * 100).toInt()}%",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = {
-                                        isDownloadingModel = true
-                                        coroutineScope.launch {
-                                            val ok = voiceManager.sherpaRecognizer.downloadModel()
-                                            isDownloadingModel = false
-                                            isSherpaModelReady = ok
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 38.dp),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Download ivrit.ai Model (70MB)", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Section 4: Natural Reading Voice (TTS)
                 Spacer(modifier = Modifier.height(18.dp))
                 HorizontalDivider()
@@ -522,7 +338,7 @@ fun AppSettingsDialog(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Hebrew reading uses automatic Niqqud vocalization for natural human cadence:",
+                    "Ultra-natural studio male voices for Hebrew (Avri) & English (Guy/Christopher):",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
@@ -534,7 +350,7 @@ fun AppSettingsDialog(
                     onExpandedChange = { expandedVoiceMenu = !expandedVoiceMenu }
                 ) {
                     val activeOption = availableVoices.find { it.name == tempVoice }
-                    val currentDisplay = activeOption?.displayName ?: "✨ Auto-Detect Language (Bilingual AI)"
+                    val currentDisplay = activeOption?.displayName ?: "✨ Auto-Detect (Avri / Guy Male)"
 
                     OutlinedTextField(
                         value = currentDisplay,
@@ -562,7 +378,7 @@ fun AppSettingsDialog(
                                         )
                                         if (option.name == VoiceManager.VOICE_AUTO) {
                                             Text(
-                                                "Dynamically chooses natural Hebrew or English voice based on response language",
+                                                "Auto-detects language and uses natural male voice (Avri in Hebrew, Guy in English)",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -639,7 +455,6 @@ fun AppSettingsDialog(
             Button(
                 onClick = {
                     onSaveIp(tempIp)
-                    voiceManager.setSttEngine(tempSttEngine)
                     voiceManager.setVoice(tempVoice)
                     voiceManager.setSpeechRate(tempRate)
                     voiceManager.setSpeechPitch(tempPitch)

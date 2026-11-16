@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.example.pocketassistant.service.AppLifecycleTracker
+import com.example.pocketassistant.service.TaskMonitorService
 import com.example.pocketassistant.ui.AssistantMode
 import com.example.pocketassistant.ui.AssistantScreen
 import com.example.pocketassistant.ui.AssistantViewModel
@@ -61,6 +64,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         voiceManager = VoiceManager(this)
+        lifecycleScope.launch {
+            viewModel.hostIp.collect { ip ->
+                voiceManager.setRelayHost(ip)
+            }
+        }
         checkAndRequestAudioPermission()
         checkAndRequestNotificationPermission()
 
@@ -315,6 +323,28 @@ class MainActivity : ComponentActivity() {
             ) {
                 requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLifecycleTracker.isAppInForeground = true
+        TaskMonitorService.cancelAllNotifications(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppLifecycleTracker.isAppInForeground = true
+        TaskMonitorService.cancelAllNotifications(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLifecycleTracker.isAppInForeground = false
+        if (viewModel.isProcessing.value) {
+            val prompt = viewModel.messages.value.lastOrNull { it.sender == "You" }?.content ?: "Running Task"
+            val model = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) "Claude Code" else "Zull (${viewModel.selectedOllamaModel.value})"
+            TaskMonitorService.startTask(this, prompt, model, viewModel.currentSessionId.value)
         }
     }
 

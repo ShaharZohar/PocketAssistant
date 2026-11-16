@@ -74,7 +74,6 @@ fun AssistantScreen(
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
     val continuousMode by voiceManager.isContinuousMode.collectAsState()
     val sttLanguage by voiceManager.sttLanguage.collectAsState()
-    val sttEngine by voiceManager.sttEngine.collectAsState()
 
     var textInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -335,10 +334,9 @@ fun AssistantScreen(
                             // Left: STT Language quick toggle pill
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = when {
-                                    sttEngine == VoiceManager.STT_IVRIT_ONNX -> Color(0xFF2E7D32)
-                                    sttLanguage == VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
-                                    sttLanguage == VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
+                                color = when (sttLanguage) {
+                                    VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
+                                    VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
                                     else -> Color(0xFF6A1B9A)
                                 },
                                 modifier = Modifier
@@ -353,10 +351,9 @@ fun AssistantScreen(
                                     }
                             ) {
                                 Text(
-                                    text = when {
-                                        sttEngine == VoiceManager.STT_IVRIT_ONNX -> "🇮🇱 ivrit"
-                                        sttLanguage == VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
-                                        sttLanguage == VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
+                                    text = when (sttLanguage) {
+                                        VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
+                                        VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
                                         else -> "🌐 Auto"
                                     },
                                     fontSize = 11.sp,

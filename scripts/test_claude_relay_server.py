@@ -5,8 +5,10 @@ Unit tests for claude_relay_server.py plan synchronization and source detection.
 
 import os
 import sys
+import json
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claude_relay_server
@@ -234,6 +236,79 @@ class TestClaudeRelayServer(unittest.TestCase):
             self.assertNotIn(sess_id, claude_relay_server.ACTIVE_TERMINAL_SESSIONS)
 
         claude_relay_server.SESSIONS_SCRATCH_DIR = orig_sessions_dir
+
+    def test_tts_voices_endpoint(self):
+        handler = claude_relay_server.ClaudeRelayHandler.__new__(claude_relay_server.ClaudeRelayHandler)
+        with tempfile.SpooledTemporaryFile() as wfile:
+            handler.wfile = wfile
+            handler.headers = {}
+            handler._headers_buffer = []
+            handler.send_response = MagicMock()
+            handler.send_header = MagicMock()
+            handler.end_headers = MagicMock()
+            handler._send_cors_headers = MagicMock()
+
+            handler.handle_tts_voices()
+
+            handler.send_response.assert_called_with(200)
+            handler.send_header.assert_any_call('Content-Type', 'application/json')
+            wfile.seek(0)
+            res_data = json.loads(wfile.read().decode('utf-8'))
+            self.assertEqual(res_data["default_male_hebrew"], "he-IL-AvriNeural")
+            self.assertEqual(res_data["default_male_english"], "en-US-GuyNeural")
+            self.assertTrue(any(v["id"] == "he-IL-AvriNeural" for v in res_data["voices"]))
+            self.assertTrue(any(v["id"] == "en-US-GuyNeural" for v in res_data["voices"]))
+
+    @patch("tts_service.synthesize_speech")
+    def test_tts_get_endpoint(self, mock_synth):
+        mock_synth.return_value = b"FAKE_AUDIO_BYTES_GET"
+
+        handler = claude_relay_server.ClaudeRelayHandler.__new__(claude_relay_server.ClaudeRelayHandler)
+        handler.path = "/api/tts?text=Hello&voice=en-US-GuyNeural"
+        with tempfile.SpooledTemporaryFile() as wfile:
+            handler.wfile = wfile
+            handler.headers = {}
+            handler._headers_buffer = []
+            handler.send_response = MagicMock()
+            handler.send_header = MagicMock()
+            handler.end_headers = MagicMock()
+            handler._send_cors_headers = MagicMock()
+
+            handler.handle_tts_get()
+
+            mock_synth.assert_called_once_with("Hello", voice="en-US-GuyNeural", rate="+0%", pitch="+0Hz")
+            handler.send_response.assert_called_with(200)
+            handler.send_header.assert_any_call('Content-Type', 'audio/mpeg')
+            wfile.seek(0)
+            self.assertEqual(wfile.read(), b"FAKE_AUDIO_BYTES_GET")
+
+    @patch("tts_service.synthesize_speech")
+    def test_tts_post_endpoint(self, mock_synth):
+        mock_synth.return_value = b"FAKE_AUDIO_BYTES_POST"
+
+        payload = json.dumps({"text": "שלום עולם", "voice": "he-IL-AvriNeural"}).encode('utf-8')
+        with tempfile.SpooledTemporaryFile() as rfile, tempfile.SpooledTemporaryFile() as wfile:
+            rfile.write(payload)
+            rfile.seek(0)
+
+            handler = claude_relay_server.ClaudeRelayHandler.__new__(claude_relay_server.ClaudeRelayHandler)
+            handler.path = "/api/tts"
+            handler.headers = {'Content-Length': str(len(payload))}
+            handler.rfile = rfile
+            handler.wfile = wfile
+            handler._headers_buffer = []
+            handler.send_response = MagicMock()
+            handler.send_header = MagicMock()
+            handler.end_headers = MagicMock()
+            handler._send_cors_headers = MagicMock()
+
+            handler.handle_tts_post()
+
+            mock_synth.assert_called_once_with("שלום עולם", voice="he-IL-AvriNeural", rate="+0%", pitch="+0Hz")
+            handler.send_response.assert_called_with(200)
+            handler.send_header.assert_any_call('Content-Type', 'audio/mpeg')
+            wfile.seek(0)
+            self.assertEqual(wfile.read(), b"FAKE_AUDIO_BYTES_POST")
 
 if __name__ == '__main__':
     unittest.main()
