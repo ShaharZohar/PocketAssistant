@@ -207,7 +207,7 @@ def search_google_cse(query: str, api_key: str, cse_id: str, max_results: int = 
             "num": min(max_results, 10)
         }
         url = f"https://www.googleapis.com/customsearch/v1?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "ZullAssistant/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "PocketAssistant/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             items = data.get("items", [])
@@ -236,7 +236,7 @@ def search_serpapi(query: str, api_key: str, max_results: int = 5) -> List[Dict[
             "num": max_results
         }
         url = f"https://serpapi.com/search.json?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "ZullAssistant/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "PocketAssistant/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             items = data.get("organic_results", [])

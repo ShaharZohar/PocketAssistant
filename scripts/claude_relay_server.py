@@ -114,7 +114,7 @@ def init_master_plan(prompt, workspace, session_id="default"):
                 f.write(f"# Session Claude Instructions (Session: {clean_id})\n\n")
                 f.write("You are Claude Code, an expert autonomous CLI software engineering tool.\n")
                 f.write("When given a request, investigate, plan, and implement the solution directly from scratch.\n")
-                f.write("Do NOT review git status, diffs, git history, or the Zull assistant project unless specifically instructed.\n")
+                f.write("Do NOT review git status, diffs, git history, or the PocketAssistant project unless specifically instructed.\n")
         except Exception as e:
             print(f"[MasterPlan] Error writing session CLAUDE.md: {e}")
 
@@ -549,7 +549,7 @@ def get_system_process_info():
             }
         ],
         "nodes": [
-            {"id": "client", "label": "Zull Mobile App", "type": "client", "status": "connected"},
+            {"id": "client", "label": "PocketAssistant Mobile App", "type": "client", "status": "connected"},
             {"id": "relay", "label": "Relay Gateway (:8765)", "type": "gateway", "status": "running"},
             {"id": "claude", "label": "Claude Code Agent", "type": "agent", "status": "active" if is_running else "standby"},
             {"id": "litellm", "label": "LiteLLM Bridge (:4000)", "type": "router", "status": "active" if is_running else "ready"},
@@ -592,7 +592,7 @@ def get_claude_controller_options():
             {"tokens": 32000, "label": "Maximum (32K)"}
         ],
         "role_presets": [
-            {"id": "clean_cli", "name": "⚡ Clean CLI Engineer (Scratch)", "prompt": "Behave as the standard clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git status, or the Zull assistant project unless explicitly asked."},
+            {"id": "clean_cli", "name": "⚡ Clean CLI Engineer (Scratch)", "prompt": "Behave as the standard clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git status, or the PocketAssistant project unless explicitly asked."},
             {"id": "full_dev", "name": "💻 Full Stack Developer", "prompt": "Investigate, plan, author clean code, write tests, and implement features cleanly from scratch."},
             {"id": "tdd_tester", "name": "🧪 TDD & Unit Testing", "prompt": "Focus strictly on writing comprehensive unit tests and verifying them."},
             {"id": "bug_fixer", "name": "🐛 Bug Fixer & Debugger", "prompt": "Analyze error traces, diagnose root causes, and apply minimal, clean fixes directly."},
@@ -629,7 +629,7 @@ def build_claude_command(prompt, data=None, workspace=None):
         f"You are Claude Code, an expert autonomous CLI software engineering tool. "
         f"You behave like the standard CLI Claude Code tool. "
         f"When given a request, immediately investigate, plan, and implement the solution directly from scratch for the prompt. "
-        f"Do NOT review git status, diffs, git history, or staging files, and do NOT inspect or reference the Zull assistant project or existing repo architecture unless specifically instructed by the user in the prompt. "
+        f"Do NOT review git status, diffs, git history, or staging files, and do NOT inspect or reference the PocketAssistant project or existing repo architecture unless specifically instructed by the user in the prompt. "
         f"You have full permission to create, open, read, edit, delete, and organize files strictly within '{ws}'."
     )
     append_prompt = data.get('append_system_prompt')
@@ -797,8 +797,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
-        elif self.path in ('/apk', '/download', '/zull', '/ZullAssistant.apk', '/PocketAssistant.apk'):
-            apk_path = os.path.join(ALLOWED_WORKSPACE, 'ZullAssistant.apk')
+        elif self.path in ('/apk', '/download', '/pocket', '/PocketAssistant.apk'):
+            apk_path = os.path.join(ALLOWED_WORKSPACE, 'PocketAssistant.apk')
             if not os.path.exists(apk_path):
                 apk_path = os.path.join(ALLOWED_WORKSPACE, 'PocketAssistant.apk')
             if not os.path.exists(apk_path):
@@ -808,7 +808,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                     apk_bytes = f.read()
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/vnd.android.package-archive')
-                self.send_header('Content-Disposition', 'attachment; filename="ZullAssistant.apk"')
+                self.send_header('Content-Disposition', 'attachment; filename="PocketAssistant.apk"')
                 self.send_header('Content-Length', str(len(apk_bytes)))
                 self._send_cors_headers()
                 self.end_headers()
