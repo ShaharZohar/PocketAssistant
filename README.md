@@ -1,9 +1,19 @@
-# Tri-Brain Hybrid Workspace
+# PocketAssistant
 
-A production-grade, multi-agent development environment that unifies:
+**Repository:** [https://github.com/ShaharZohar/PocketAssistant](https://github.com/ShaharZohar/PocketAssistant)
+
+A production-grade, multi-agent development environment and mobile AI assistant that unifies:
 1. **Google Antigravity (Gemini)** — Lead System Architect, Multi-file Context, IDE GUI & Visual Diffs.
 2. **Claude Code (Anthropic CLI)** — Terminal-Native Execution Specialist, autonomous test-and-repair loops.
 3. **Local Ollama Models (`qwen2.5:7b`, `gemma4:31b`)** — Zero-cost, private, high-speed subtask engines for helpers, unit tests, regexes, and sanity audits.
+
+---
+
+## 📱 PocketAssistant Screenshots
+
+| AI Avatar & Voice | Assistant Identity & Settings | Chat Interface |
+| :---: | :---: | :---: |
+| ![Avatar Screen](docs/screenshots/avatar_screen.png) | ![Settings Dialog](docs/screenshots/settings_dialog.png) | ![Chat Screen](docs/screenshots/chat_screen.png) |
 
 ---
 
@@ -91,6 +101,7 @@ bash scripts/run-claude-ollama.sh qwen2.5:7b
 - `scripts/check-environment.sh` — Environment health-check script.
 - `scripts/run-claude-ollama.sh` — Claude Code launcher supporting hybrid and 100% local modes.
 - `scripts/delegate-ollama.py` — Standalone zero-dependency Python CLI to query local Ollama models.
-- `pocket-assistant/` — **Zull Assistant (Pocket AI Assistant)** Android app (Kotlin / Jetpack Compose) supporting voice, AI avatar, split landscape layout, and Tailscale remote connectivity.
+- `pocket-assistant/` — **PocketAssistant** Android app (Kotlin / Jetpack Compose) supporting customizable assistant name & persona, voice, AI avatar, split landscape layout, and Tailscale remote connectivity.
+- `docs/` — Full project documentation ([docs/README.md](docs/README.md)).
 - `package.json` — Convenience scripts for package management and testing.
 

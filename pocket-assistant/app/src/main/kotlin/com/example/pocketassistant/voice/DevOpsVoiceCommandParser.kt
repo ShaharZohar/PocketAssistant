@@ -22,8 +22,9 @@ data class DevOpsCommand(
 object DevOpsVoiceCommandParser {
 
     private val WAKE_PHRASES = listOf(
-        "hey zull", "zull", "hey zool", "zool",
-        "היי זול", "זול"
+        "hey pocket assistant", "pocket assistant", "pocketassistant",
+        "hey pocket", "pocket", "hey assistant", "assistant",
+        "היי פוקט", "פוקט", "היי אסיסטנט", "אסיסטנט"
     )
 
     fun parse(spokenText: String): DevOpsCommand? {

@@ -67,6 +67,8 @@ fun AssistantScreen(
     val isSyncingModels by viewModel.isSyncingModels.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
     val systemProcesses by viewModel.systemProcesses.collectAsState()
+    val assistantName by viewModel.assistantName.collectAsState()
+    val assistantPersona by viewModel.assistantPersona.collectAsState()
 
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
@@ -94,7 +96,7 @@ fun AssistantScreen(
     }
 
     // In Chat: after voice recognition ended:
-    // Check if it's a Voice DevOps command (e.g. "Run tests", "Build app", "Hey Zull, git status")
+    // Check if it's a Voice DevOps command (e.g. "Run tests", "Build app", "Hey Pocket, git status")
     // If so, auto-execute hands-free! Otherwise, put text into the message field.
     DisposableEffect(voiceManager) {
         voiceManager.onSpeechFinishedListener = { prompt ->
@@ -273,7 +275,7 @@ fun AssistantScreen(
                         item {
                             ThinkingLoaderCard(
                                 isTerminal = false,
-                                statusText = thinkingStatus.ifBlank { "✨ Zull is thinking..." },
+                                statusText = thinkingStatus.ifBlank { "✨ $assistantName is thinking..." },
                                 onCancel = { viewModel.cancelCurrentTask(voiceManager) },
                                 onShowGraph = {
                                     viewModel.fetchSystemProcesses()
@@ -494,12 +496,15 @@ fun AssistantScreen(
     if (showSettingsDialog) {
         AppSettingsDialog(
             currentIp = hostIp,
+            assistantName = assistantName,
+            assistantPersona = assistantPersona,
             voiceManager = voiceManager,
             selectedModel = selectedOllamaModel,
             availableModels = availableOllamaModels,
             isSyncingModels = isSyncingModels,
             onSelectModel = { viewModel.setOllamaModel(it) },
             onSyncModels = { viewModel.syncOllamaModels() },
+            onSaveIdentity = { name, persona -> viewModel.updateAssistantIdentity(name, persona) },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )
@@ -972,7 +977,7 @@ fun MessageBubble(
                         modifier = Modifier.padding(bottom = 6.dp)
                     ) {
                         Text(
-                            text = if (msg.sender == "Zull" || msg.sender == "Chat") "✨ Zull" else msg.sender,
+                            text = if (msg.sender == "Chat") "✨ $DEFAULT_ASSISTANT_NAME" else if (msg.sender != "You" && msg.sender != "Claude") "✨ ${msg.sender}" else msg.sender,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF00E5FF)

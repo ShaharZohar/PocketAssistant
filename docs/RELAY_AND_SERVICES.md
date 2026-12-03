@@ -15,7 +15,7 @@ A threaded Python HTTP/SSE gateway listening on `0.0.0.0:8765` that bridges the 
 | `/api/tags`, `/api/version` | Proxies directly to Ollama (`http://127.0.0.1:11434`) to list installed models and version |
 | `/api/tts/voices` | Lists available Neural TTS voices and aliases |
 | `/api/tts` | Synthesizes speech MP3 audio from query parameters (`text`, `voice`, `rate`) |
-| `/apk`, `/download`, `/zull`, `/ZullAssistant.apk`, `/PocketAssistant.apk` | Serves the compiled Android APK directly over HTTP for quick phone installation |
+| `/apk`, `/download`, `/pocket`, `/PocketAssistant.apk` | Serves the compiled Android APK directly over HTTP for quick phone installation |
 
 ### POST Endpoints
 | Path | Description |

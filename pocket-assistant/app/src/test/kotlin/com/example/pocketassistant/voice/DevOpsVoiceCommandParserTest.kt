@@ -9,7 +9,7 @@ class DevOpsVoiceCommandParserTest {
 
     @Test
     fun testParseRunTestsEnglish() {
-        val cmd1 = DevOpsVoiceCommandParser.parse("Hey Zull, run unit tests")
+        val cmd1 = DevOpsVoiceCommandParser.parse("Hey Pocket, run unit tests")
         assertNotNull(cmd1)
         assertEquals(DevOpsAction.RUN_TESTS, cmd1?.action)
         assertEquals("cd pocket-assistant && ./gradlew testDebugUnitTest --no-daemon", cmd1?.executionPrompt)
@@ -21,7 +21,7 @@ class DevOpsVoiceCommandParserTest {
 
     @Test
     fun testParseRunTestsHebrew() {
-        val cmd1 = DevOpsVoiceCommandParser.parse("היי זול, תריץ בדיקות")
+        val cmd1 = DevOpsVoiceCommandParser.parse("היי פוקט, תריץ בדיקות")
         assertNotNull(cmd1)
         assertEquals(DevOpsAction.RUN_TESTS, cmd1?.action)
 
@@ -32,7 +32,7 @@ class DevOpsVoiceCommandParserTest {
 
     @Test
     fun testParseBuildApk() {
-        val cmdEn = DevOpsVoiceCommandParser.parse("zull build apk")
+        val cmdEn = DevOpsVoiceCommandParser.parse("pocket build apk")
         assertNotNull(cmdEn)
         assertEquals(DevOpsAction.BUILD_APK, cmdEn?.action)
         assertEquals("cd pocket-assistant && ./gradlew assembleDebug --no-daemon", cmdEn?.executionPrompt)
@@ -55,7 +55,7 @@ class DevOpsVoiceCommandParserTest {
 
     @Test
     fun testParseDeployApp() {
-        val cmdEn = DevOpsVoiceCommandParser.parse("hey zull update app")
+        val cmdEn = DevOpsVoiceCommandParser.parse("hey assistant update app")
         assertNotNull(cmdEn)
         assertEquals(DevOpsAction.DEPLOY_APP, cmdEn?.action)
 

@@ -65,7 +65,7 @@ Neural Male Voice Reading Service (`scripts/tts_service.py`) using `edge-tts` wi
 ## 8. Feature / Task: UI Glitch Resolutions & Foreground Notification Suppression (`pocket-assistant`)
 - **Notification Suppression**: Suppress notifications when the app is in the foreground; show notifications only when backgrounded.
 - **Model Chooser UI Fix**: Prevent vertical letter wrapping for long model names (e.g., `gemma4:31b`) and compact top bar action buttons.
-- **Thinking Alert Deduplication**: Eliminate duplicate "Zull is thinking..." alerts under the avatar orb.
+- **Thinking Alert Deduplication**: Eliminate duplicate "PocketAssistant is thinking..." alerts under the avatar orb.
 
 ## 9. Author Draft (Ollama `qwen2.5:7b`)
 - Drafted Jetpack Compose layout updates for `ModelSelectorDropdown` enforcing `maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis`.

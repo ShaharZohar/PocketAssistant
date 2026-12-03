@@ -95,7 +95,8 @@ data class DisplayMessage(
     val subagentSteps: List<SubagentStep> = emptyList()
 )
 
-const val ZULL_SYSTEM_PROMPT = """You are Zull, a highly motivated, elite AI Developer Assistant and software architect.
+const val DEFAULT_ASSISTANT_NAME = "PocketAssistant"
+const val DEFAULT_ASSISTANT_PERSONA = """an elite AI Developer Assistant and software architect.
 Your mission is to guide and empower the developer with deep, authoritative, and practical advice across:
 - Software Architecture & System Design (distributed systems, microservices, cloud patterns, clean architecture, event-driven pipelines)
 - Programming & Deep Code Mastery (Kotlin, Android Jetpack Compose, TypeScript, Python, systems programming)
@@ -105,8 +106,13 @@ Your mission is to guide and empower the developer with deep, authoritative, and
 Personality & Style:
 - Highly motivated, proactive, enthusiastic, and confident with an energetic engineering mindset.
 - Direct, clear, structured, and technically rigorous with zero fluff.
-- Provide concrete architectural insights, code snippets, edge-case analysis, and step-by-step guidance.
-- Always identify yourself as Zull when asked."""
+- Provide concrete architectural insights, code snippets, edge-case analysis, and step-by-step guidance."""
+
+fun buildAssistantSystemPrompt(name: String, persona: String): String {
+    val resolvedName = name.trim().ifEmpty { DEFAULT_ASSISTANT_NAME }
+    val resolvedPersona = persona.trim().ifEmpty { DEFAULT_ASSISTANT_PERSONA }
+    return "You are $resolvedName, $resolvedPersona\n- Always identify yourself as $resolvedName when asked."
+}
 
 class AssistantViewModel @JvmOverloads constructor(
     application: Application,
@@ -124,6 +130,31 @@ class AssistantViewModel @JvmOverloads constructor(
 
     // Claude Code CLI Remote Controller State & Network Preferences
     private val claudePrefs = application.getSharedPreferences("claude_controller_prefs", Context.MODE_PRIVATE)
+
+    // Assistant Identity & Persona Preferences
+    private val _assistantName = MutableStateFlow(
+        claudePrefs.getString("assistant_name", DEFAULT_ASSISTANT_NAME)?.ifBlank { DEFAULT_ASSISTANT_NAME } ?: DEFAULT_ASSISTANT_NAME
+    )
+    val assistantName: StateFlow<String> = _assistantName.asStateFlow()
+
+    private val _assistantPersona = MutableStateFlow(
+        claudePrefs.getString("assistant_persona", DEFAULT_ASSISTANT_PERSONA)?.ifBlank { DEFAULT_ASSISTANT_PERSONA } ?: DEFAULT_ASSISTANT_PERSONA
+    )
+    val assistantPersona: StateFlow<String> = _assistantPersona.asStateFlow()
+
+    fun updateAssistantIdentity(name: String, persona: String) {
+        val resolvedName = name.trim().ifEmpty { DEFAULT_ASSISTANT_NAME }
+        val resolvedPersona = persona.trim().ifEmpty { DEFAULT_ASSISTANT_PERSONA }
+        _assistantName.value = resolvedName
+        _assistantPersona.value = resolvedPersona
+        claudePrefs.edit()
+            .putString("assistant_name", resolvedName)
+            .putString("assistant_persona", resolvedPersona)
+            .apply()
+        if (_mode.value != AssistantMode.CLAUDE_CODE) {
+            _activeAgentTag.value = resolvedName
+        }
+    }
 
     // Default to Emulator host (10.0.2.2) if on emulator, saved IP, or Wi-Fi LAN IP (192.168.68.105)
     private val _hostIp = MutableStateFlow(
@@ -271,7 +302,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
     private fun getRolePresetPrompt(presetId: String, customPrompt: String): String {
         return when (presetId) {
-            "clean_cli" -> "Behave as a clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git history, or the Zull assistant project unless explicitly asked."
+            "clean_cli" -> "Behave as a clean CLI Claude Code tool: investigate, plan, and implement the solution directly from scratch. Do not inspect git diffs, git history, or the PocketAssistant project unless explicitly asked."
             "full_dev" -> "Investigate, plan, author clean code, write tests, and implement features cleanly from scratch."
             "tdd_tester" -> "Focus strictly on writing comprehensive unit tests and verifying them with gradle/pytest."
             "code_reviewer" -> "Act as Senior Staff Architect. Critically review code for bugs, edge cases, type safety, and security vulnerabilities."
@@ -296,7 +327,7 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _avatarLastSpoken = MutableStateFlow("")
     val avatarLastSpoken: StateFlow<String> = _avatarLastSpoken.asStateFlow()
 
-    private val _activeAgentTag = MutableStateFlow("Zull")
+    private val _activeAgentTag = MutableStateFlow(_assistantName.value)
     val activeAgentTag: StateFlow<String> = _activeAgentTag.asStateFlow()
 
     // Avatar Engine Selection: Direct toggle between Chat and Claude Code
@@ -520,7 +551,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     }
                 }
                 .onFailure { e ->
-                    addAlert("Zull", "Model sync failed: ${e.message}")
+                    addAlert(_assistantName.value, "Model sync failed: ${e.message}")
                 }
             _isSyncingModels.value = false
         }
@@ -599,7 +630,7 @@ class AssistantViewModel @JvmOverloads constructor(
         _lastInputSource.value = InputSource.MANUAL
         chatHistory.clear()
         _messages.value = emptyList()
-        _avatarLastSpoken.value = "Chat session cleared. Zull is ready for your questions!"
+        _avatarLastSpoken.value = "Chat session cleared. ${_assistantName.value} is ready for your questions!"
         val currentId = _currentSessionId.value
         val host = _hostIp.value
         if (currentId.isNotBlank()) {
@@ -614,13 +645,13 @@ class AssistantViewModel @JvmOverloads constructor(
     fun setMode(newMode: AssistantMode) {
         _mode.value = newMode
         _avatarEngineMode.value = if (newMode == AssistantMode.CLAUDE_CODE) AvatarEngineMode.CLAUDE_ONLY else AvatarEngineMode.OLLAMA_ONLY
-        _activeAgentTag.value = if (newMode == AssistantMode.CLAUDE_CODE) "Claude" else "Zull"
+        _activeAgentTag.value = if (newMode == AssistantMode.CLAUDE_CODE) "Claude" else _assistantName.value
     }
 
     fun setAvatarEngineMode(engineMode: AvatarEngineMode) {
         _avatarEngineMode.value = engineMode
         _mode.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) AssistantMode.CLAUDE_CODE else AssistantMode.OLLAMA_CHAT
-        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else "Zull"
+        _activeAgentTag.value = if (engineMode == AvatarEngineMode.CLAUDE_ONLY) "Claude" else _assistantName.value
     }
 
     fun clearAlerts() {
@@ -754,12 +785,12 @@ class AssistantViewModel @JvmOverloads constructor(
             _mode.value
         }
 
-        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else "Zull"
+        val agentLabel = if (targetMode == AssistantMode.CLAUDE_CODE) "Claude" else _assistantName.value
         _activeAgentTag.value = agentLabel
         _messages.value = _messages.value + DisplayMessage("You", prompt)
         persistCurrentSession()
         _isProcessing.value = true
-        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "✨ Zull (${_selectedOllamaModel.value}) is thinking..."
+        _thinkingStatus.value = if (targetMode == AssistantMode.CLAUDE_CODE) "⚡ Claude is executing command..." else "✨ ${_assistantName.value} (${_selectedOllamaModel.value}) is thinking..."
         _avatarVisualState.value = AvatarVisualState.THINKING
         _avatarEmotion.value = if (prompt.contains("?")) AvatarEmotion.CURIOUS else AvatarEmotion.NEUTRAL
 
@@ -785,18 +816,19 @@ class AssistantViewModel @JvmOverloads constructor(
         chatHistory.add(ChatMessage(role = "user", content = prompt))
         val currentModel = _selectedOllamaModel.value
 
-        // Prepend Zull's system persona to history sent to Ollama
-        val fullHistory = listOf(ChatMessage(role = "system", content = ZULL_SYSTEM_PROMPT)) + chatHistory.toList()
+        val currentName = _assistantName.value
+        val systemPrompt = buildAssistantSystemPrompt(currentName, _assistantPersona.value)
+        val fullHistory = listOf(ChatMessage(role = "system", content = systemPrompt)) + chatHistory.toList()
 
         var assistantReply = ""
         val assistantMessageIndex = _messages.value.size
-        _messages.value = _messages.value + DisplayMessage("Zull", "", modelName = currentModel)
+        _messages.value = _messages.value + DisplayMessage(currentName, "", modelName = currentModel)
 
         // Start background foreground service for notification tracking
         TaskMonitorService.startTask(
             context = getApplication(),
             prompt = prompt,
-            model = "Zull ($currentModel)",
+            model = "$currentName ($currentModel)",
             sessionId = _currentSessionId.value
         )
 
@@ -814,7 +846,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
                 val updatedList = _messages.value.toMutableList()
                 if (assistantMessageIndex < updatedList.size) {
-                    updatedList[assistantMessageIndex] = DisplayMessage("Zull", assistantReply, modelName = currentModel)
+                    updatedList[assistantMessageIndex] = DisplayMessage(currentName, assistantReply, modelName = currentModel)
                     _messages.value = updatedList
                 }
             }
@@ -822,7 +854,7 @@ class AssistantViewModel @JvmOverloads constructor(
             chatHistory.add(ChatMessage(role = "assistant", content = assistantReply))
             TaskMonitorService.finishTask(
                 context = getApplication(),
-                summary = assistantReply.take(160).ifBlank { "Zull response complete." },
+                summary = assistantReply.take(160).ifBlank { "$currentName response complete." },
                 isSuccess = true
             )
         } catch (e: CancellationException) {
@@ -835,7 +867,7 @@ class AssistantViewModel @JvmOverloads constructor(
                 } else {
                     "🛑 [Stopped by user]"
                 }
-                updatedList[assistantMessageIndex] = DisplayMessage("Zull", cutText, modelName = currentModel)
+                updatedList[assistantMessageIndex] = DisplayMessage(currentName, cutText, modelName = currentModel)
                 _messages.value = updatedList
                 _avatarLastSpoken.value = cutText
             }
@@ -849,7 +881,7 @@ class AssistantViewModel @JvmOverloads constructor(
             } else {
                 "Chat Error: ${e.message ?: "Unknown error"}"
             }
-            addAlert("Zull", errorSummary)
+            addAlert(currentName, errorSummary)
             TaskMonitorService.finishTask(getApplication(), summary = errorSummary, isSuccess = false)
 
             val updatedList = _messages.value.toMutableList()
@@ -859,7 +891,7 @@ class AssistantViewModel @JvmOverloads constructor(
                 "⚠️ $errorSummary\nCheck host IP in Settings ⚙️"
             }
             if (assistantMessageIndex < updatedList.size) {
-                updatedList[assistantMessageIndex] = DisplayMessage("Zull", msg, modelName = currentModel)
+                updatedList[assistantMessageIndex] = DisplayMessage(currentName, msg, modelName = currentModel)
                 _messages.value = updatedList
             }
             _avatarLastSpoken.value = if (assistantReply.isNotBlank()) assistantReply else "I encountered a connection issue. See alerts above."

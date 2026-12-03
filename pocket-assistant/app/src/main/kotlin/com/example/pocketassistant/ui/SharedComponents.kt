@@ -287,7 +287,7 @@ fun ChatPeekOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "No messages yet.\nTap the orb or speak to chat with Zull!",
+                        "No messages yet.\nTap the orb or speak to chat!",
                         color = Color(0x88FFFFFF),
                         fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center

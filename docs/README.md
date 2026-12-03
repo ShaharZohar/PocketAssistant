@@ -1,6 +1,8 @@
-# Project Documentation
+# PocketAssistant Documentation
 
-Welcome to the **Tri-Brain Hybrid Workspace** and **Zull Assistant (Pocket AI Assistant)** documentation.
+**Repository:** [https://github.com/ShaharZohar/PocketAssistant](https://github.com/ShaharZohar/PocketAssistant)
+
+Welcome to the **PocketAssistant** documentation.
 
 This repository combines a multi-agent local-first development environment on macOS with a Kotlin / Jetpack Compose Android client (`pocket-assistant/`) that connects securely over Tailscale to local Ollama models, Claude Code CLI, Neural TTS, and real-time web search.
 

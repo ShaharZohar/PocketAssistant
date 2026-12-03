@@ -74,7 +74,8 @@ Maps Anthropic Claude model names (`claude-3-7-sonnet-20250219`, `claude-3-5-son
 
 ## 5. Android App Settings (`SettingsDialog.kt`)
 
-Inside **Zull Assistant** (`pocket-assistant`), tap the **Settings** icon to configure:
+Inside **PocketAssistant** (`pocket-assistant`), tap the **Settings** icon to configure:
+- **Assistant Name & Persona**: Customize your assistant's display name (default `PocketAssistant`) and system specifications/persona prompt, persisted in `SharedPreferences`.
 - **Host Connection IP**: Enter your Mac's Tailscale IP (`100.x.y.z`), LAN IP (`192.168.x.y`), or emulator loopback (`10.0.2.2`). All requests target port `8765` on the relay server.
 - **Model Selection & Sync**: Syncs installed Ollama models from `/api/tags` and selects the active chat model (default `qwen2.5:7b`).
 - **Speech-to-Text (STT) Language**: Switch recognition locale (e.g., English `en-US` / Hebrew `he-IL`).

@@ -1,6 +1,6 @@
-# Android App (`pocket-assistant/` — Zull Assistant)
+# Android App (`pocket-assistant/` — PocketAssistant)
 
-Zull Assistant is a Kotlin / Jetpack Compose Material 3 Android application (`minSdk = 26`, `targetSdk = 36`) for conversational voice AI, remote Claude Code execution, and live agent monitoring.
+PocketAssistant is a Kotlin / Jetpack Compose Material 3 Android application (`minSdk = 26`, `targetSdk = 36`) for conversational voice AI, remote Claude Code execution, and live agent monitoring.
 
 > **Note on `mobile-assistant/`**: The `mobile-assistant/` directory contains an earlier prototype (`com.assistant.app`). Active development, unit tests, and UI features live in `pocket-assistant/` (`com.example.pocketassistant`).
 
@@ -31,7 +31,7 @@ Zull Assistant is a Kotlin / Jetpack Compose Material 3 Android application (`mi
 | `ui/AssistantScreen.kt` & `AssistantViewModel.kt` | Primary chat & voice interface, streaming message bubbles, Claude/Ollama mode toggle |
 | `ui/AvatarScreen.kt` | Animated voice avatar & real-time RMS waveform visualizer for hands-free mode |
 | `ui/ChatSessionsScreen.kt` | Session history management (create, switch, delete) |
-| `ui/SettingsDialog.kt` | Host IP, model sync, STT locale, Neural/Device TTS voice, speech rate & pitch |
+| `ui/SettingsDialog.kt` | Assistant Name & Persona, Host IP, model sync, STT locale, Neural/Device TTS voice, speech rate & pitch |
 | `ui/ClaudeControllerDialog.kt` | Controls active Claude Code session (cancel, clear, inspect) |
 | `ui/ServiceHealthDialog.kt` | Displays live health of Relay, Ollama, LiteLLM, and Claude CLI from `/health` |
 | `ui/AgentProcessDiagramDialog.kt` | Visualizes live agent processes and plan steps from `/api/processes` and `/api/plan` |

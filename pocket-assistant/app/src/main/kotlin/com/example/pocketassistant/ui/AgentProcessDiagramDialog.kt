@@ -161,7 +161,7 @@ fun AgentProcessDiagramDialog(
                             // Node 1: Mobile App
                             DiagramNodeCard(
                                 icon = "📱",
-                                label = "Zull Mobile",
+                                label = "PocketAssistant",
                                 subLabel = "Client UI",
                                 status = "Connected",
                                 isActive = true,

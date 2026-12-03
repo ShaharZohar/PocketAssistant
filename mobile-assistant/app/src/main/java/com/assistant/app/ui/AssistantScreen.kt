@@ -77,7 +77,7 @@ fun AssistantScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Zull Assistant", style = MaterialTheme.typography.titleMedium)
+                        Text("PocketAssistant", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isListening) "Listening..." else "Ready",
                             style = MaterialTheme.typography.labelSmall,

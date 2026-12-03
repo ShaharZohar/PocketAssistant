@@ -86,6 +86,8 @@ fun AvatarScreen(
     val avatarEmotion by viewModel.avatarEmotion.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
     val systemProcesses by viewModel.systemProcesses.collectAsState()
+    val assistantName by viewModel.assistantName.collectAsState()
+    val assistantPersona by viewModel.assistantPersona.collectAsState()
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
@@ -96,7 +98,7 @@ fun AvatarScreen(
 
     val coroutineScope = rememberCoroutineScope()
 
-    // Ensure Zull assistant operates strictly with Ollama models
+    // Ensure assistant operates strictly with Ollama models
     LaunchedEffect(Unit) {
         viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
     }
@@ -158,7 +160,7 @@ fun AvatarScreen(
                 ) {
                     Column(modifier = Modifier.padding(end = 8.dp)) {
                         Text(
-                            "Zull Assistant",
+                            assistantName,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -474,7 +476,7 @@ fun AvatarScreen(
 
             Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
-            // The Glowing Zull Avatar Orb (Supports Tap & Long Press to listen)
+            // The Glowing Avatar Orb (Supports Tap & Long Press to listen)
             Box(
                 modifier = Modifier
                     .size(if (isLandscape) 130.dp else 200.dp)
@@ -701,12 +703,15 @@ fun AvatarScreen(
     if (showSettingsDialog) {
         AppSettingsDialog(
             currentIp = hostIp,
+            assistantName = assistantName,
+            assistantPersona = assistantPersona,
             voiceManager = voiceManager,
             selectedModel = selectedOllamaModel,
             availableModels = availableOllamaModels,
             isSyncingModels = isSyncingModels,
             onSelectModel = { viewModel.setOllamaModel(it) },
             onSyncModels = { viewModel.syncOllamaModels() },
+            onSaveIdentity = { name, persona -> viewModel.updateAssistantIdentity(name, persona) },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )

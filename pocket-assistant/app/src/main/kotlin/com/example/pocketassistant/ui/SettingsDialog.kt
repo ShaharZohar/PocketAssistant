@@ -26,18 +26,23 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppSettingsDialog(
     currentIp: String,
+    assistantName: String = DEFAULT_ASSISTANT_NAME,
+    assistantPersona: String = DEFAULT_ASSISTANT_PERSONA,
     voiceManager: VoiceManager,
     selectedModel: String,
     availableModels: List<String>,
     isSyncingModels: Boolean,
     onSelectModel: (String) -> Unit,
     onSyncModels: () -> Unit,
+    onSaveIdentity: (String, String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     onSaveIp: (String) -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
 
     var tempIp by remember { mutableStateOf(currentIp) }
+    var tempName by remember(assistantName) { mutableStateOf(assistantName) }
+    var tempPersona by remember(assistantPersona) { mutableStateOf(assistantPersona) }
     val sttLanguage by voiceManager.sttLanguage.collectAsState()
 
     val availableVoices by voiceManager.availableVoices.collectAsState()
@@ -61,6 +66,36 @@ fun AppSettingsDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                // Section 0: Assistant Identity & Persona
+                Text(
+                    "🤖 Assistant Identity & Persona",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = tempName,
+                    onValueChange = { tempName = it },
+                    label = { Text("Assistant Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = tempPersona,
+                    onValueChange = { tempPersona = it },
+                    label = { Text("Specifications / Persona") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // Section 1: Mac Host Connection
                 Text(
                     "🌐 Host Connection",
@@ -454,6 +489,7 @@ fun AppSettingsDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    onSaveIdentity(tempName, tempPersona)
                     onSaveIp(tempIp)
                     voiceManager.setVoice(tempVoice)
                     voiceManager.setSpeechRate(tempRate)

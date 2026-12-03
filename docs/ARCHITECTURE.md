@@ -46,13 +46,13 @@ Defined in `AGENTS.md` and `GEMINI.md`, and automated by `scripts/review_loop.py
 
 ---
 
-## 3. Remote Mobile-to-Mac Architecture (Zull Assistant)
+## 3. Remote Mobile-to-Mac Architecture (PocketAssistant)
 
 The Android app (`pocket-assistant/`) communicates with the Mac host over an encrypted **Tailscale WireGuard** mesh (or local LAN / Android emulator loopback `10.0.2.2`):
 
 ```
 ┌──────────────────────────────────┐       Tailscale / LAN       ┌──────────────────────────────────────┐
-│   Android App (Zull Assistant)   │ ──────────────────────────► │   Mac Host Relay Server (:8765)      │
+│   Android App (PocketAssistant)  │ ──────────────────────────► │   Mac Host Relay Server (:8765)      │
 │   pocket-assistant/              │   HTTP / SSE / Audio MP3    │   scripts/claude_relay_server.py     │
 │                                  │ ◄────────────────────────── │                                      │
 │  • AssistantScreen / AvatarScreen│                             │  Routes:                             │

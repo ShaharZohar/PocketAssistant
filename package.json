@@ -1,7 +1,11 @@
 {
-  "name": "tri-brain-hybrid-workspace",
+  "name": "pocket-assistant",
   "version": "1.0.0",
-  "description": "Unified multi-agent development environment: Local Ollama Model (Coder) + Gemini (Reviewer) + Claude Code",
+  "description": "PocketAssistant: Multi-agent development environment (Local Ollama + Gemini + Claude Code) and Android Voice AI Assistant",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ShaharZohar/PocketAssistant"
+  },
   "scripts": {
     "check": "bash scripts/check-environment.sh",
     "review:start": "python3 scripts/review_loop.py",

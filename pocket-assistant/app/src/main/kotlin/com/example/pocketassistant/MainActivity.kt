@@ -161,13 +161,13 @@ class MainActivity : ComponentActivity() {
                                         icon = {
                                             Icon(
                                                 Icons.Default.AutoAwesome,
-                                                contentDescription = "Zull",
+                                                contentDescription = viewModel.assistantName.collectAsState().value,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         label = {
                                             Text(
-                                                "Zull",
+                                                viewModel.assistantName.collectAsState().value,
                                                 fontSize = 11.sp,
                                                 fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
                                             )
@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity() {
                                     isLandscape = true
                                 )
                             } else {
-                                // Full-screen Zull Avatar with Chat Peek button in landscape
+                                // Full-screen Avatar with Chat Peek button in landscape
                                 AvatarScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity() {
         AppLifecycleTracker.isAppInForeground = false
         if (viewModel.isProcessing.value) {
             val prompt = viewModel.messages.value.lastOrNull { it.sender == "You" }?.content ?: "Running Task"
-            val model = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) "Claude Code" else "Zull (${viewModel.selectedOllamaModel.value})"
+            val model = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) "Claude Code" else "${viewModel.assistantName.value} (${viewModel.selectedOllamaModel.value})"
             TaskMonitorService.startTask(this, prompt, model, viewModel.currentSessionId.value)
         }
     }
