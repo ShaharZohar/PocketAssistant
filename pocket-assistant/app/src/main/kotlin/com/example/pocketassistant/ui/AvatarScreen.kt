@@ -142,10 +142,9 @@ fun AvatarScreen(
                     )
                 )
             )
-            .statusBarsPadding()
             .padding(
                 horizontal = if (isLandscape) 10.dp else 16.dp,
-                vertical = if (isLandscape) 4.dp else 8.dp
+                vertical = if (isLandscape) 2.dp else 4.dp
             )
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -287,103 +286,29 @@ fun AvatarScreen(
                     }
                 }
             } else {
-                // PORTRAIT TOP BAR: Ollama Model Selector & Action Controls
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ModelSelectorDropdown(
-                        selectedModel = selectedOllamaModel,
-                        availableModels = availableOllamaModels,
-                        isSyncing = isSyncingModels,
-                        onSelectModel = { viewModel.setOllamaModel(it) },
-                        onSync = { viewModel.syncOllamaModels() },
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                viewModel.fetchSystemProcesses()
-                                showProcessGraphDialog = true
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Terminal,
-                                contentDescription = "Live Process Map",
-                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                viewModel.checkServicesStatus()
-                                showHealthDialog = true
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Check Services Status",
-                                tint = if (serviceHealth.ollamaOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { showClearConfirmDialog = true },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Clear Chat",
-                                tint = Color(0xCCFFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Hearing,
-                                contentDescription = "Hands-free Mode",
-                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Surface(
-                            color = Color(0x33FFFFFF),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable { showSettingsDialog = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = "Settings",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                // PORTRAIT TOP BAR: Shared AssistantTopBar
+                AssistantTopBar(
+                    selectedModel = selectedOllamaModel,
+                    availableModels = availableOllamaModels,
+                    isSyncingModels = isSyncingModels,
+                    isProcessing = isProcessing,
+                    isServicesOnline = serviceHealth.ollamaOnline,
+                    isContinuousMode = continuousMode,
+                    onSelectModel = { viewModel.setOllamaModel(it) },
+                    onSyncModels = { viewModel.syncOllamaModels() },
+                    onShowProcessGraph = {
+                        viewModel.fetchSystemProcesses()
+                        showProcessGraphDialog = true
+                    },
+                    onShowHealth = {
+                        viewModel.checkServicesStatus()
+                        showHealthDialog = true
+                    },
+                    onClearChat = { showClearConfirmDialog = true },
+                    onToggleContinuousMode = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                    onOpenSettings = { showSettingsDialog = true },
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
             }
 
             // Scrollable Avatar Body

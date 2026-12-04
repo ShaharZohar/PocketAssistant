@@ -75,7 +75,6 @@ fun AssistantScreen(
     val spokenText by voiceManager.spokenText.collectAsState()
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
     val continuousMode by voiceManager.isContinuousMode.collectAsState()
-    val sttLanguage by voiceManager.sttLanguage.collectAsState()
 
     var textInput by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -128,124 +127,143 @@ fun AssistantScreen(
                     )
                 )
             )
-            .statusBarsPadding()
             .padding(
-                horizontal = if (isLandscape) 8.dp else 12.dp,
-                vertical = if (isLandscape) 2.dp else 6.dp
+                horizontal = if (isLandscape) 8.dp else 16.dp,
+                vertical = if (isLandscape) 2.dp else 4.dp
             )
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // App Title above buttons
-            Text(
-                text = if (isControllerMode) "⚡ Claude Controller" else "💬 Chat",
-                fontSize = if (isLandscape) 15.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isControllerMode) Color(0xFF00FF7F) else Color.White,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = if (isLandscape) 1.dp else 2.dp)
-            )
-
-            // TOP BAR: State on left & Action buttons on right
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = if (isLandscape) 1.dp else 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Controller Title (only shown in Controller mode)
+            if (isControllerMode) {
                 Text(
-                    text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF),
+                    text = "⚡ Claude Controller",
+                    fontSize = if (isLandscape) 15.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF00FF7F),
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = if (isLandscape) 1.dp else 2.dp)
                 )
+            }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Live Agent Process Map Button
-                    IconButton(onClick = {
-                        viewModel.fetchSystemProcesses()
-                        showProcessGraphDialog = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Terminal,
-                            contentDescription = "Live Process Map",
-                            tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF)
-                        )
-                    }
-
-                    // One-Click Status Button
-                    IconButton(onClick = {
-                        viewModel.checkServicesStatus()
-                        showHealthDialog = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Services Status",
-                            tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F)
-                        )
-                    }
-
-                    // Hands-free Mode
-                    IconButton(onClick = {
-                        voiceManager.isContinuousModeEnabled = !continuousMode
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Hearing,
-                            contentDescription = "Hands-free Mode",
-                            tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x88FFFFFF)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    // Host Settings
-                    Surface(
-                        color = Color(0x33FFFFFF),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+            // TOP BAR: Shared AssistantTopBar in Chat mode, or Controller Header in Controller mode
+            if (isControllerMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = if (isLandscape) 1.dp else 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF),
                         modifier = Modifier
-                            .size(36.dp)
-                            .clickable { showSettingsDialog = true }
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = {
+                                viewModel.fetchSystemProcesses()
+                                showProcessGraphDialog = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
                             Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "Host Settings",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Default.Terminal,
+                                contentDescription = "Live Process Map",
+                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                viewModel.checkServicesStatus()
+                                showHealthDialog = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Services Status",
+                                tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hearing,
+                                contentDescription = "Hands-free Mode",
+                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(2.dp))
+
+                        Surface(
+                            color = Color(0x33FFFFFF),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clickable { showSettingsDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = "Host Settings",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
+            } else {
+                AssistantTopBar(
+                    selectedModel = selectedOllamaModel,
+                    availableModels = availableOllamaModels,
+                    isSyncingModels = isSyncingModels,
+                    isProcessing = isProcessing,
+                    isServicesOnline = serviceHealth.ollamaOnline && serviceHealth.claudeOnline,
+                    isContinuousMode = continuousMode,
+                    onSelectModel = { viewModel.setOllamaModel(it) },
+                    onSyncModels = { viewModel.syncOllamaModels() },
+                    onShowProcessGraph = {
+                        viewModel.fetchSystemProcesses()
+                        showProcessGraphDialog = true
+                    },
+                    onShowHealth = {
+                        viewModel.checkServicesStatus()
+                        showHealthDialog = true
+                    },
+                    onClearChat = { viewModel.clearChat(voiceManager) },
+                    onToggleContinuousMode = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                    onOpenSettings = { showSettingsDialog = true },
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
             }
 
-            // Toolbar Header: Claude Controller Bar or Ollama Model Selector
+            // Toolbar Header: Claude Controller Bar
             if (isControllerMode) {
                 ClaudeControllerBar(
                     config = claudeConfig,
                     onOpenController = { showClaudeControllerDialog = true }
                 )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ModelSelectorDropdown(
-                        selectedModel = selectedOllamaModel,
-                        availableModels = availableOllamaModels,
-                        isSyncing = isSyncingModels,
-                        onSelectModel = { viewModel.setOllamaModel(it) },
-                        onSync = { viewModel.syncOllamaModels() }
-                    )
-                }
             }
 
                 // Chat Feed with distinct styling
@@ -330,42 +348,10 @@ fun AssistantScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Left: STT Language quick toggle pill
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = when (sttLanguage) {
-                                    VoiceManager.STT_LANG_HEBREW -> Color(0xFF1976D2)
-                                    VoiceManager.STT_LANG_ENGLISH -> Color(0xFF455A64)
-                                    else -> Color(0xFF6A1B9A)
-                                },
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        val nextLang = when (sttLanguage) {
-                                            VoiceManager.STT_LANG_HEBREW -> VoiceManager.STT_LANG_ENGLISH
-                                            VoiceManager.STT_LANG_ENGLISH -> VoiceManager.STT_LANG_AUTO
-                                            else -> VoiceManager.STT_LANG_HEBREW
-                                        }
-                                        voiceManager.setSttLanguage(nextLang)
-                                    }
-                            ) {
-                                Text(
-                                    text = when (sttLanguage) {
-                                        VoiceManager.STT_LANG_HEBREW -> "🇮🇱 עב"
-                                        VoiceManager.STT_LANG_ENGLISH -> "🇺🇸 EN"
-                                        else -> "🌐 Auto"
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-
-                            // Right: Mic and Stop/Send action buttons
+                            // Mic and Stop/Send action buttons
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)

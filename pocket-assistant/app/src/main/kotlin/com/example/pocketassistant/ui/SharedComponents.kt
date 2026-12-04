@@ -3,6 +3,7 @@ package com.example.pocketassistant.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,7 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -321,6 +324,118 @@ fun ChatPeekOverlay(
                             Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared top menu bar used by both Chat (AssistantScreen) and Avatar (AvatarScreen)
+ * so model selection and action icons have identical layout and icon sizing (18.dp in 32.dp targets).
+ */
+@Composable
+fun AssistantTopBar(
+    selectedModel: String,
+    availableModels: List<String>,
+    isSyncingModels: Boolean,
+    isProcessing: Boolean,
+    isServicesOnline: Boolean,
+    isContinuousMode: Boolean,
+    onSelectModel: (String) -> Unit,
+    onSyncModels: () -> Unit,
+    onShowProcessGraph: () -> Unit,
+    onShowHealth: () -> Unit,
+    onClearChat: () -> Unit,
+    onToggleContinuousMode: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ModelSelectorDropdown(
+            selectedModel = selectedModel,
+            availableModels = availableModels,
+            isSyncing = isSyncingModels,
+            onSelectModel = onSelectModel,
+            onSync = onSyncModels,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                onClick = onShowProcessGraph,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Terminal,
+                    contentDescription = "Live Process Map",
+                    tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onShowHealth,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Check Services Status",
+                    tint = if (isServicesOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onClearChat,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Clear Chat",
+                    tint = Color(0xCCFFFFFF),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onToggleContinuousMode,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Hearing,
+                    contentDescription = "Hands-free Mode",
+                    tint = if (isContinuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(2.dp))
+
+            Surface(
+                color = Color(0x33FFFFFF),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable { onOpenSettings() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

@@ -78,6 +78,5 @@ Inside **PocketAssistant** (`pocket-assistant`), tap the **Settings** icon to co
 - **Assistant Name & Persona**: Customize your assistant's display name (default `PocketAssistant`) and system specifications/persona prompt, persisted in `SharedPreferences`.
 - **Host Connection IP**: Enter your Mac's Tailscale IP (`100.x.y.z`), LAN IP (`192.168.x.y`), or emulator loopback (`10.0.2.2`). All requests target port `8765` on the relay server.
 - **Model Selection & Sync**: Syncs installed Ollama models from `/api/tags` and selects the active chat model (default `qwen2.5:7b`).
-- **Speech-to-Text (STT) Language**: Switch recognition locale (e.g., English `en-US` / Hebrew `he-IL`).
-- **Voice & Neural TTS**: Choose between host Neural TTS voices (`he-IL-AvriNeural`, `en-US-GuyNeural`, `en-US-ChristopherNeural`) or Android on-device `TextToSpeech` voices.
+- **Voice & Neural TTS**: Choose between host Neural TTS voices (`he-IL-AvriNeural`, `en-US-GuyNeural`, `en-US-ChristopherNeural`) or Android on-device `TextToSpeech` voices. (Speech-to-Text automatically uses `Auto` bilingual/system locale.)
 - **Speech Rate & Pitch**: Sliders to adjust voice playback speed and pitch.

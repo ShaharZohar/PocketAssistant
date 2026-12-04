@@ -102,8 +102,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         get() = _isContinuousMode.value
         set(value) { _isContinuousMode.value = value }
 
-    // STT Language: Hebrew ("he", default), English ("en"), or Auto ("auto")
-    private val _sttLanguage = MutableStateFlow(prefs.getString("stt_lang", STT_LANG_HEBREW) ?: STT_LANG_HEBREW)
+    // STT Language: Always Auto (bilingual/system default)
+    private val _sttLanguage = MutableStateFlow(STT_LANG_AUTO)
     val sttLanguage: StateFlow<String> = _sttLanguage.asStateFlow()
 
     // STT Engine: Native Android Speech Services
@@ -246,8 +246,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun setSttLanguage(lang: String) {
-        _sttLanguage.value = lang
-        prefs.edit().putString("stt_lang", lang).apply()
+        _sttLanguage.value = STT_LANG_AUTO
+        prefs.edit().putString("stt_lang", STT_LANG_AUTO).apply()
     }
 
     fun setVoice(voiceName: String) {
@@ -535,11 +535,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
         }
 
         try {
-            val targetLangTag = when (_sttLanguage.value) {
-                STT_LANG_HEBREW -> "he-IL"
-                STT_LANG_ENGLISH -> "en-US"
-                else -> Locale.getDefault().toLanguageTag()
-            }
+            val targetLangTag = Locale.getDefault().toLanguageTag()
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
