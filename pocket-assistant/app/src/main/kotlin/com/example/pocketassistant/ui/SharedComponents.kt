@@ -303,7 +303,7 @@ fun ChatPeekOverlay(
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    items(messages) { msg ->
+                    items(messages.filter { it.content.isNotBlank() || it.isExecuting }) { msg ->
                         MessageBubble(
                             msg = msg,
                             onCancel = if (msg.isExecuting) onCancelTask else null,
@@ -313,7 +313,8 @@ fun ChatPeekOverlay(
                     }
 
                     val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude"
-                    if (isProcessing && !isClaudeActive) {
+                    val hasStreamingReply = messages.lastOrNull()?.let { it.sender != "You" && it.content.isNotBlank() } == true
+                    if (isProcessing && !isClaudeActive && !hasStreamingReply) {
                         item {
                             ThinkingLoaderCard(
                                 isTerminal = false,
