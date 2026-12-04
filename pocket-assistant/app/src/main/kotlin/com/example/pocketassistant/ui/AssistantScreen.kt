@@ -990,43 +990,30 @@ fun ClaudeThinkingSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Text(
-                        text = if (isExecuting) "💭 Thinking in progress..." else "💭 Thought Process",
-                        color = Color(0xFF80CBC4),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = Color(0x3300FF7F),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "$wordCount words",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF00FF7F),
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-
+                Text(
+                    text = if (isExecuting) "💭 Thinking in progress..." else "💭 Thought Process",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
                 Surface(
-                    color = Color(0x1A00FF7F),
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(0.6.dp, Color(0x4400FF7F))
+                    color = Color(0x3300FF7F),
+                    shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
-                        text = if (isExpanded) "Hide ▲" else "Show Details ▼",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = "$wordCount words",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF00FF7F),
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -1137,43 +1124,30 @@ fun ClaudeSubagentsSkillsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Text(
-                        text = if (isExecuting) "🤖 Subagents & Skills running..." else "🤖 Subagents & Skills",
-                        color = Color(0xFF80CBC4),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = Color(0x3300E5FF),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = summaryText,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF00E5FF),
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-
+                Text(
+                    text = if (isExecuting) "🤖 Subagents & Skills running..." else "🤖 Subagents & Skills",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
                 Surface(
-                    color = Color(0x1A00E5FF),
-                    shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(0.6.dp, Color(0x4400E5FF))
+                    color = Color(0x3300E5FF),
+                    shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
-                        text = if (isExpanded) "Hide ▲" else "Show Details ▼",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = summaryText,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF00E5FF),
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
