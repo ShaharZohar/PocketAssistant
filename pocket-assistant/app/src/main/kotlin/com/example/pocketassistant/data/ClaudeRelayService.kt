@@ -211,6 +211,19 @@ data class SystemProcessesResponse(
     val links: List<GraphLink> = emptyList()
 )
 
+@Serializable
+data class ClaudeSlashCommand(
+    val command: String,
+    val label: String = "",
+    val description: String = "",
+    val category: String = "command"
+)
+
+@Serializable
+data class ClaudeCommandsResponse(
+    val commands: List<ClaudeSlashCommand> = emptyList()
+)
+
 class ClaudeRelayService {
 
     private val jsonParser = Json {
@@ -256,6 +269,17 @@ class ClaudeRelayService {
             val url = "http://$hostIp:$port/api/processes"
             val response: String = client.get(url).body()
             jsonParser.decodeFromString<SystemProcessesResponse>(response)
+        }
+    }
+
+    /**
+     * Fetches available Claude Code CLI slash commands, skills, and agents from host.
+     */
+    suspend fun fetchClaudeCommands(hostIp: String, port: Int = 8765): Result<List<ClaudeSlashCommand>> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/claude/commands"
+            val response: String = client.get(url).body()
+            jsonParser.decodeFromString<ClaudeCommandsResponse>(response).commands
         }
     }
 

@@ -687,6 +687,74 @@ def build_claude_command(prompt, data=None, workspace=None):
     return cmd
 
 
+def _parse_frontmatter_field(md_path: str, field: str) -> str:
+    try:
+        with open(md_path, "r", encoding="utf-8", errors="ignore") as f:
+            head = f.read(1500)
+        if head.startswith("---"):
+            end_idx = head.find("---", 3)
+            if end_idx != -1:
+                fm = head[3:end_idx]
+                m = re.search(rf"^{field}\s*:\s*(.+)$", fm, re.MULTILINE)
+                if m:
+                    return m.group(1).strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+def get_claude_slash_commands():
+    """Collects built-in Claude Code slash commands, workspace skills, custom commands, and agents."""
+    commands = [
+        {"command": "/plan", "label": "Plan", "description": "Enter planning mode before editing", "category": "command"},
+        {"command": "/review", "label": "Review", "description": "Review code or pull request changes", "category": "command"},
+        {"command": "/compact", "label": "Compact", "description": "Compact conversation context", "category": "command"},
+        {"command": "/clear", "label": "Clear", "description": "Clear conversation history", "category": "command"},
+        {"command": "/status", "label": "Status", "description": "Show session and workspace status", "category": "command"},
+        {"command": "/init", "label": "Init", "description": "Initialize project CLAUDE.md guide", "category": "command"},
+        {"command": "/doctor", "label": "Doctor", "description": "Check Claude Code health and setup", "category": "command"},
+        {"command": "/cost", "label": "Cost", "description": "Show token usage and session cost", "category": "command"},
+        {"command": "/memory", "label": "Memory", "description": "Inspect or edit Claude memory", "category": "command"},
+        {"command": "/model", "label": "Model", "description": "Switch or inspect active model", "category": "command"},
+        {"command": "/help", "label": "Help", "description": "Show available Claude Code commands", "category": "command"},
+    ]
+    seen = {c["command"] for c in commands}
+
+    skill_dirs = [
+        os.path.join(ALLOWED_WORKSPACE, ".agents", "skills"),
+        os.path.join(ALLOWED_WORKSPACE, ".claude", "skills"),
+        os.path.expanduser("~/.claude/skills"),
+    ]
+    for sdir in skill_dirs:
+        if os.path.isdir(sdir):
+            for entry in sorted(os.listdir(sdir)):
+                skill_md = os.path.join(sdir, entry, "SKILL.md")
+                if os.path.isfile(skill_md):
+                    cmd = f"/{entry}"
+                    if cmd not in seen:
+                        seen.add(cmd)
+                        desc = _parse_frontmatter_field(skill_md, "description") or f"Run {entry} skill"
+                        commands.append({"command": cmd, "label": entry, "description": desc[:100], "category": "skill"})
+
+    cmd_dirs = [
+        (os.path.join(ALLOWED_WORKSPACE, ".claude", "commands"), "command"),
+        (os.path.expanduser("~/.claude/commands"), "command"),
+        (os.path.join(ALLOWED_WORKSPACE, ".claude", "agents"), "agent"),
+        (os.path.expanduser("~/.claude/agents"), "agent"),
+    ]
+    for cdir, cat in cmd_dirs:
+        if os.path.isdir(cdir):
+            for fname in sorted(os.listdir(cdir)):
+                if fname.endswith(".md"):
+                    slug = fname[:-3]
+                    cmd = f"/{slug}"
+                    if cmd not in seen:
+                        seen.add(cmd)
+                        fpath = os.path.join(cdir, fname)
+                        desc = _parse_frontmatter_field(fpath, "description") or f"Invoke {slug} {cat}"
+                        commands.append({"command": cmd, "label": slug, "description": desc[:100], "category": cat})
+
+    return {"commands": commands}
+
 class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -747,6 +815,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif self.path in ('/api/claude/options', '/api/claude/config'):
             info = get_claude_controller_options()
+            body = json.dumps(info).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == '/api/claude/commands':
+            info = get_claude_slash_commands()
             body = json.dumps(info).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -1789,10 +1866,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                             # Other JSON lines
                             pass
                     else:
-                        # Plain text line fallback (e.g. from error or tool stdout)
-                        accumulated_stdout += line
+                        # Plain text line fallback: log to session.log, but filter internal SDK JSON/diagnostic lines
                         append_session_log(line)
-                        send_sse(json.dumps({'type': 'stdout', 'text': line}))
+                        is_sdk_diag = (
+                            trimmed.startswith("[claude-code:")
+                            or (trimmed.startswith("{") and trimmed.endswith("}"))
+                        )
+                        if not is_sdk_diag:
+                            accumulated_stdout += line
+                            send_sse(json.dumps({'type': 'stdout', 'text': line}))
 
                 process.wait()
                 exit_code = process.returncode if process.returncode is not None else 0

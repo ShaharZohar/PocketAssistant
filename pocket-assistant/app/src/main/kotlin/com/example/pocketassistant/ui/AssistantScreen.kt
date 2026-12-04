@@ -67,6 +67,7 @@ fun AssistantScreen(
     val isSyncingModels by viewModel.isSyncingModels.collectAsState()
     val serviceHealth by viewModel.serviceHealth.collectAsState()
     val systemProcesses by viewModel.systemProcesses.collectAsState()
+    val claudeCommands by viewModel.claudeCommands.collectAsState()
     val assistantName by viewModel.assistantName.collectAsState()
     val assistantPersona by viewModel.assistantPersona.collectAsState()
 
@@ -338,6 +339,88 @@ fun AssistantScreen(
                                             contentDescription = "Send",
                                             modifier = Modifier.size(18.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Slash Command / Skill / Agent Autocomplete Popup when typing "/"
+                        val trimmedInput = textInput.trimStart()
+                        val showSlashMenu = trimmedInput.startsWith("/") && !trimmedInput.contains(" ")
+                        val matchingSlashCommands = remember(trimmedInput, claudeCommands) {
+                            if (!showSlashMenu) emptyList()
+                            else {
+                                val query = trimmedInput.lowercase()
+                                claudeCommands.filter {
+                                    it.command.lowercase().startsWith(query) ||
+                                        it.label.lowercase().contains(query.removePrefix("/"))
+                                }.take(8)
+                            }
+                        }
+
+                        if (matchingSlashCommands.isNotEmpty()) {
+                            Surface(
+                                color = Color(0xFF141B24),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0x5500FF7F)),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .padding(bottom = 6.dp)
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                ) {
+                                    items(matchingSlashCommands) { cmd ->
+                                        val catColor = when (cmd.category) {
+                                            "skill" -> Color(0xFF00E5FF)
+                                            "agent" -> Color(0xFFFFB300)
+                                            else -> Color(0xFF00FF7F)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    textInput = "${cmd.command} "
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = cmd.command,
+                                                    color = catColor,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (cmd.description.isNotBlank()) {
+                                                    Text(
+                                                        text = cmd.description,
+                                                        color = Color(0x99FFFFFF),
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = catColor.copy(alpha = 0.18f),
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = cmd.category.uppercase(),
+                                                    color = catColor,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -118,6 +118,18 @@ class AssistantViewModelTest {
     }
 
     @Test
+    fun testParseStepsAndCleanContent_stripsClaudeSdkDiagnosticAndJsonLines() {
+        val raw = """
+            [claude-code:unrecognized_model] {"model":"gemma4:31b","query_source":"sdk"}
+            {"type":"system","status":"init"}
+            The docs folder contains 6 markdown files.
+        """.trimIndent()
+
+        val (_, cleanContent) = AssistantViewModel.parseStepsAndCleanContent(raw)
+        assertEquals("The docs folder contains 6 markdown files.", cleanContent)
+    }
+
+    @Test
     fun testAssistantModeEnum() {
         val modes = AssistantMode.values()
         assertEquals(2, modes.size)

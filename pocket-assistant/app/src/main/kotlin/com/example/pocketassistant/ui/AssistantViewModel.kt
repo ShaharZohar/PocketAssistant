@@ -9,6 +9,7 @@ import com.example.pocketassistant.data.ChatSession
 import com.example.pocketassistant.data.ChatSessionRepository
 import com.example.pocketassistant.data.ClaudeControllerConfig
 import com.example.pocketassistant.data.ClaudeRelayService
+import com.example.pocketassistant.data.ClaudeSlashCommand
 import com.example.pocketassistant.data.OllamaService
 import com.example.pocketassistant.data.SystemProcessesResponse
 import com.example.pocketassistant.service.TaskMonitorService
@@ -346,6 +347,32 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _systemAlerts = MutableStateFlow<List<SystemAlert>>(emptyList())
     val systemAlerts: StateFlow<List<SystemAlert>> = _systemAlerts.asStateFlow()
 
+    // Available Claude Code CLI slash commands, skills & agents
+    private val _claudeCommands = MutableStateFlow(
+        listOf(
+            ClaudeSlashCommand("/plan", "Plan", "Enter planning mode before editing", "command"),
+            ClaudeSlashCommand("/review", "Review", "Review code or pull request changes", "command"),
+            ClaudeSlashCommand("/compact", "Compact", "Compact conversation context", "command"),
+            ClaudeSlashCommand("/clear", "Clear", "Clear conversation history", "command"),
+            ClaudeSlashCommand("/status", "Status", "Show session and workspace status", "command"),
+            ClaudeSlashCommand("/init", "Init", "Initialize project CLAUDE.md guide", "command"),
+            ClaudeSlashCommand("/doctor", "Doctor", "Check Claude Code health and setup", "command"),
+            ClaudeSlashCommand("/help", "Help", "Show available Claude Code commands", "command")
+        )
+    )
+    val claudeCommands: StateFlow<List<ClaudeSlashCommand>> = _claudeCommands.asStateFlow()
+
+    fun fetchClaudeCommands() {
+        viewModelScope.launch {
+            claudeService.fetchClaudeCommands(_hostIp.value)
+                .onSuccess { cmds ->
+                    if (cmds.isNotEmpty()) {
+                        _claudeCommands.value = cmds
+                    }
+                }
+        }
+    }
+
     // Live Agent Processes, Skills & Graph Topology
     private val _systemProcesses = MutableStateFlow<SystemProcessesResponse?>(null)
     val systemProcesses: StateFlow<SystemProcessesResponse?> = _systemProcesses.asStateFlow()
@@ -362,6 +389,7 @@ class AssistantViewModel @JvmOverloads constructor(
         syncOllamaModels()
         checkServicesStatus()
         fetchSystemProcesses()
+        fetchClaudeCommands()
         observeExternalCancelRequests()
     }
 
@@ -731,6 +759,9 @@ class AssistantViewModel @JvmOverloads constructor(
 
             for (line in rawContent.lines()) {
                 val trimmed = line.trim()
+                if (trimmed.startsWith("[claude-code:") || (trimmed.startsWith("{") && trimmed.endsWith("}"))) {
+                    continue
+                }
                 if (trimmed.startsWith("🛠️") || trimmed.startsWith("🤖") || trimmed.startsWith("🧩")) {
                     val type = when {
                         trimmed.contains("skill", ignoreCase = true) || trimmed.startsWith("🧩") -> "skill"
