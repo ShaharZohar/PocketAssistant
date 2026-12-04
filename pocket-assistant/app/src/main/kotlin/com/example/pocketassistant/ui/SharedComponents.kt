@@ -350,21 +350,26 @@ fun AssistantTopBar(
     onClearChat: () -> Unit,
     onToggleContinuousMode: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    leadingContent: (@Composable RowScope.() -> Unit)? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ModelSelectorDropdown(
-            selectedModel = selectedModel,
-            availableModels = availableModels,
-            isSyncing = isSyncingModels,
-            onSelectModel = onSelectModel,
-            onSync = onSyncModels,
-            modifier = Modifier.weight(1f, fill = false)
-        )
+        if (leadingContent != null) {
+            leadingContent()
+        } else {
+            ModelSelectorDropdown(
+                selectedModel = selectedModel,
+                availableModels = availableModels,
+                isSyncing = isSyncingModels,
+                onSelectModel = onSelectModel,
+                onSync = onSyncModels,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
 
         Spacer(modifier = Modifier.width(4.dp))
 

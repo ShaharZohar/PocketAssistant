@@ -135,128 +135,44 @@ fun AssistantScreen(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Controller Title (only shown in Controller mode)
-            if (isControllerMode) {
-                Text(
-                    text = "⚡ Claude Controller",
-                    fontSize = if (isLandscape) 15.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00FF7F),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = if (isLandscape) 1.dp else 2.dp)
-                )
-            }
-
-            // TOP BAR: Shared AssistantTopBar in Chat mode, or Controller Header in Controller mode
-            if (isControllerMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = if (isLandscape) 1.dp else 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isSpeaking) "Speaking... (tap to interrupt)" else if (isProcessing) thinkingStatus.ifBlank { "Processing..." } else if (isListening) "Listening..." else "Ready",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSpeaking) MaterialTheme.colorScheme.primary else if (isProcessing) Color(0xFF00B0FF) else if (isListening) Color(0xFFE53935) else Color(0xAAFFFFFF),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                viewModel.fetchSystemProcesses()
-                                showProcessGraphDialog = true
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Terminal,
-                                contentDescription = "Live Process Map",
-                                tint = if (isProcessing) Color(0xFF00E5FF) else Color(0xCCFFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                viewModel.checkServicesStatus()
-                                showHealthDialog = true
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Services Status",
-                                tint = if (serviceHealth.ollamaOnline && serviceHealth.claudeOnline) Color(0xFF00FF7F) else Color(0xFFFFD54F),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { voiceManager.isContinuousModeEnabled = !continuousMode },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Hearing,
-                                contentDescription = "Hands-free Mode",
-                                tint = if (continuousMode) Color(0xFF00E5FF) else Color(0x66FFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(2.dp))
-
-                        Surface(
-                            color = Color(0x33FFFFFF),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable { showSettingsDialog = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Settings,
-                                    contentDescription = "Host Settings",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+            // TOP BAR: Shared AssistantTopBar across Chat, Avatar, and Controller
+            AssistantTopBar(
+                selectedModel = selectedOllamaModel,
+                availableModels = availableOllamaModels,
+                isSyncingModels = isSyncingModels,
+                isProcessing = isProcessing,
+                isServicesOnline = serviceHealth.ollamaOnline && serviceHealth.claudeOnline,
+                isContinuousMode = continuousMode,
+                onSelectModel = { viewModel.setOllamaModel(it) },
+                onSyncModels = { viewModel.syncOllamaModels() },
+                onShowProcessGraph = {
+                    viewModel.fetchSystemProcesses()
+                    showProcessGraphDialog = true
+                },
+                onShowHealth = {
+                    viewModel.checkServicesStatus()
+                    showHealthDialog = true
+                },
+                onClearChat = { viewModel.clearChat(voiceManager) },
+                onToggleContinuousMode = { voiceManager.isContinuousModeEnabled = !continuousMode },
+                onOpenSettings = { showSettingsDialog = true },
+                modifier = Modifier.padding(bottom = 4.dp),
+                leadingContent = if (isControllerMode) {
+                    {
+                        Text(
+                            text = "⚡ Claude Controller",
+                            fontSize = if (isLandscape) 15.sp else 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00FF7F),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                     }
+                } else {
+                    null
                 }
-            } else {
-                AssistantTopBar(
-                    selectedModel = selectedOllamaModel,
-                    availableModels = availableOllamaModels,
-                    isSyncingModels = isSyncingModels,
-                    isProcessing = isProcessing,
-                    isServicesOnline = serviceHealth.ollamaOnline && serviceHealth.claudeOnline,
-                    isContinuousMode = continuousMode,
-                    onSelectModel = { viewModel.setOllamaModel(it) },
-                    onSyncModels = { viewModel.syncOllamaModels() },
-                    onShowProcessGraph = {
-                        viewModel.fetchSystemProcesses()
-                        showProcessGraphDialog = true
-                    },
-                    onShowHealth = {
-                        viewModel.checkServicesStatus()
-                        showHealthDialog = true
-                    },
-                    onClearChat = { viewModel.clearChat(voiceManager) },
-                    onToggleContinuousMode = { voiceManager.isContinuousModeEnabled = !continuousMode },
-                    onOpenSettings = { showSettingsDialog = true },
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
+            )
 
             // Toolbar Header: Claude Controller Bar
             if (isControllerMode) {
@@ -535,40 +451,41 @@ fun ClaudeControllerBar(
 ) {
     Surface(
         color = Color(0xFF142B24),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.5f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .padding(vertical = 4.dp)
             .clickable { onOpenController() }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = "Claude CLI Controller",
                     tint = Color(0xFF00FF7F),
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "CLI: ",
-                    fontSize = 11.sp,
-                    color = Color(0xAAFFFFFF)
+                    modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = config.modelShortName,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00FF7F)
+                    color = Color(0xFF00FF7F),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = Color(0x3300FF7F),
                     shape = RoundedCornerShape(4.dp)
@@ -578,10 +495,11 @@ fun ClaudeControllerBar(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF00FF7F),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = Color(0x22FFFFFF),
                     shape = RoundedCornerShape(4.dp)
@@ -590,23 +508,38 @@ fun ClaudeControllerBar(
                         text = "Think: ${config.displayThinking}",
                         fontSize = 9.5.sp,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
             }
 
             Surface(
-                color = Color(0x2200FF7F),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.6.dp, Color(0x6600FF7F))
+                color = Color(0x2800FF7F),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(0.8.dp, Color(0x8800FF7F))
             ) {
-                Text(
-                    text = "Config ⚙️",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00FF7F),
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Configure Claude CLI",
+                        tint = Color(0xFF00FF7F),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Config",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00FF7F),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
