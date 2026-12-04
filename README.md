@@ -15,9 +15,9 @@ A production-grade, multi-agent development environment and mobile AI assistant 
 | :---: | :---: | :---: |
 | ![Avatar Screen](docs/screenshots/avatar_screen.png) | ![Settings Dialog](docs/screenshots/settings_dialog.png) | ![Chat Screen](docs/screenshots/chat_screen.png) |
 
-| Regular AI Chat (`gemma4:31b`) | Claude Code Task Execution |
-| :---: | :---: |
-| ![AI Chat Demo](docs/screenshots/demo_ai_chat.png) | ![Claude Code Demo](docs/screenshots/demo_claude_chat.png) |
+| Regular AI Chat (`gemma4:31b`) | Claude Code Controller & `/` Commands | Claude Code Task Execution |
+| :---: | :---: | :---: |
+| ![AI Chat Demo](docs/screenshots/demo_ai_chat.png) | ![Controller & Slash Commands](docs/screenshots/controller_screen.png) | ![Claude Code Demo](docs/screenshots/demo_claude_chat.png) |
 
 🎥 **Emulator Demo Video:** [docs/screenshots/demo.mp4](docs/screenshots/demo.mp4)
 
