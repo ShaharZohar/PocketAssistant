@@ -1639,6 +1639,40 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 if not send_sse(start_evt):
                     return
 
+                trimmed_cmd = prompt.strip().lower()
+                if trimmed_cmd in ("/status", "/help", "/clear"):
+                    if trimmed_cmd == "/status":
+                        ts_ip = get_tailscale_ip() or "N/A"
+                        proc_info = get_system_process_info()
+                        active_svcs = ", ".join(
+                            f"{p.get('label') or p.get('name') or p.get('id', 'service')} ({p.get('status', 'unknown')})"
+                            for p in proc_info.get("processes", [])
+                        )
+                        quick_reply = (
+                            f"Session: {session_id}\n"
+                            f"Workspace: {workspace}\n"
+                            f"Model: {data.get('model', 'default')}\n"
+                            f"Mode: {data.get('permission_mode', 'bypassPermissions')}\n"
+                            f"Tailscale Relay: http://{ts_ip}:{PORT}\n"
+                            f"Services: {active_svcs}"
+                        )
+                    elif trimmed_cmd == "/help":
+                        cmds = get_claude_slash_commands().get("commands", [])
+                        lines = ["Available slash commands & skills:"]
+                        for c in cmds:
+                            lines.append(f"- {c['command']} ({c['category']}): {c['description']}")
+                        quick_reply = "\n".join(lines)
+                    else:
+                        cleanup_session(session_id)
+                        quick_reply = f"Session '{session_id}' cleared."
+
+                    append_session_log(quick_reply + "\n")
+                    send_sse(json.dumps({'type': 'stdout', 'text': quick_reply}))
+                    send_sse(json.dumps({'type': 'done', 'exit_code': 0, 'result': quick_reply}))
+                    done_event_sent = True
+                    self.close_connection = True
+                    return
+
                 append_session_log(f"> Command: {' '.join(cmd[:8])}...\n\n")
 
                 process = subprocess.Popen(
