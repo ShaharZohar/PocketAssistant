@@ -160,12 +160,13 @@ class AssistantViewModelTest {
     @Test
     fun testBuildAssistantSystemPrompt_customAndFallbackDefaults() {
         val custom = buildAssistantSystemPrompt("  Atlas  ", "  a concise Rust systems engineer  ")
-        assertTrue(custom.startsWith("You are Atlas, a concise Rust systems engineer"))
-        assertTrue(custom.endsWith("Always identify yourself as Atlas when asked."))
+        assertTrue(custom.contains("Your name is \"Atlas\""))
+        assertTrue(custom.contains("a concise Rust systems engineer"))
+        assertTrue(custom.contains("Always identify yourself as Atlas when asked"))
 
         val fallback = buildAssistantSystemPrompt("   ", "")
-        assertTrue(fallback.startsWith("You are $DEFAULT_ASSISTANT_NAME,"))
+        assertTrue(fallback.contains("Your name is \"$DEFAULT_ASSISTANT_NAME\""))
         assertTrue(fallback.contains(DEFAULT_ASSISTANT_PERSONA))
-        assertTrue(fallback.endsWith("Always identify yourself as $DEFAULT_ASSISTANT_NAME when asked."))
+        assertTrue(fallback.contains("Always identify yourself as $DEFAULT_ASSISTANT_NAME when asked"))
     }
 }

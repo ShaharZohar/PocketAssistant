@@ -111,7 +111,13 @@ Personality & Style:
 fun buildAssistantSystemPrompt(name: String, persona: String): String {
     val resolvedName = name.trim().ifEmpty { DEFAULT_ASSISTANT_NAME }
     val resolvedPersona = persona.trim().ifEmpty { DEFAULT_ASSISTANT_PERSONA }
-    return "You are $resolvedName, $resolvedPersona\n- Always identify yourself as $resolvedName when asked."
+    return """
+        |CRITICAL IDENTITY & PERSONA INSTRUCTIONS:
+        |- Your name is "$resolvedName". Never refer to yourself as Gemma, Qwen, or any other default model name.
+        |- Always identify yourself as $resolvedName when asked who you are.
+        |- Adopt and strictly maintain the following specifications and persona in every response:
+        |$resolvedPersona
+    """.trimMargin()
 }
 
 class AssistantViewModel @JvmOverloads constructor(
@@ -179,11 +185,13 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _thinkingStatus = MutableStateFlow("")
     val thinkingStatus: StateFlow<String> = _thinkingStatus.asStateFlow()
 
-    // Ollama Model Selection & Sync
-    private val _selectedOllamaModel = MutableStateFlow("qwen2.5:7b")
+    // Ollama Model Selection & Sync (defaults to gemma4:31b)
+    private val _selectedOllamaModel = MutableStateFlow(
+        claudePrefs.getString("selected_ollama_model", "gemma4:31b")?.ifBlank { "gemma4:31b" } ?: "gemma4:31b"
+    )
     val selectedOllamaModel: StateFlow<String> = _selectedOllamaModel.asStateFlow()
 
-    private val _availableOllamaModels = MutableStateFlow<List<String>>(listOf("qwen2.5:7b", "gemma4:31b"))
+    private val _availableOllamaModels = MutableStateFlow<List<String>>(listOf("gemma4:31b", "qwen2.5:7b"))
     val availableOllamaModels: StateFlow<List<String>> = _availableOllamaModels.asStateFlow()
 
     private val _isSyncingModels = MutableStateFlow(false)
@@ -536,6 +544,7 @@ class AssistantViewModel @JvmOverloads constructor(
 
     fun setOllamaModel(model: String) {
         _selectedOllamaModel.value = model
+        claudePrefs.edit().putString("selected_ollama_model", model).apply()
     }
 
     fun syncOllamaModels() {
@@ -546,7 +555,7 @@ class AssistantViewModel @JvmOverloads constructor(
                     if (models.isNotEmpty()) {
                         _availableOllamaModels.value = models
                         if (!_availableOllamaModels.value.contains(_selectedOllamaModel.value)) {
-                            _selectedOllamaModel.value = models.first()
+                            _selectedOllamaModel.value = models.firstOrNull { it.startsWith("gemma4", ignoreCase = true) } ?: models.first()
                         }
                     }
                 }

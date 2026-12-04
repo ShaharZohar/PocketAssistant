@@ -87,7 +87,7 @@ class OllamaService {
     fun streamChat(
         hostIp: String,
         port: Int = 8765,
-        model: String = "qwen2.5:7b",
+        model: String = "gemma4:31b",
         history: List<ChatMessage>
     ): Flow<String> = flow {
         val url = "http://$hostIp:$port/api/chat"

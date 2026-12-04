@@ -214,7 +214,7 @@ fun AgentProcessDiagramDialog(
                             DiagramNodeCard(
                                 icon = "🧠",
                                 label = "Ollama Engine",
-                                subLabel = "qwen2.5:7b",
+                                subLabel = "gemma4:31b",
                                 status = if (isExecuting) "Generating" else "Standby",
                                 isActive = isExecuting,
                                 activeColor = Color(0xFF00FF7F)
@@ -339,7 +339,7 @@ fun AgentProcessDiagramDialog(
                     val processes = systemProcesses?.processes ?: listOf(
                         com.example.pocketassistant.data.ProcessItem("relay", "Claude Relay Gateway", 8765, "running", "gateway", scope = "LAN/Tailscale :8765"),
                         com.example.pocketassistant.data.ProcessItem("litellm", "LiteLLM Router", 4000, "running", "router", scope = "Anthropic -> Ollama Bridge"),
-                        com.example.pocketassistant.data.ProcessItem("ollama", "Ollama LLM Engine", 11434, "running", "llm", scope = "qwen2.5:7b (Offline)"),
+                        com.example.pocketassistant.data.ProcessItem("ollama", "Ollama LLM Engine", 11434, "running", "llm", scope = "gemma4:31b (Offline)"),
                         com.example.pocketassistant.data.ProcessItem("claude", "Claude Code CLI Agent", null, if (isExecuting) "busy" else "standby", "agent", scope = "hybrid-workspace only")
                     )
 
