@@ -706,23 +706,12 @@ fun MessageBubble(
     ) {
         if (isUser) {
             // User Message Bubble
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Text(
+                text = "You",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xAAFFFFFF),
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                if (msg.content.isNotBlank()) {
-                    CopyMessageButton(
-                        textToCopy = msg.content,
-                        accentColor = Color(0xFFB388FF)
-                    )
-                }
-                Text(
-                    text = "You",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xAAFFFFFF)
-                )
-            }
+            )
             Surface(
                 color = Color(0xFF6200EE),
                 shape = RoundedCornerShape(8.dp),
