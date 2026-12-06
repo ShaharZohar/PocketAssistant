@@ -40,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +80,8 @@ fun AssistantScreen(
     val continuousMode by voiceManager.isContinuousMode.collectAsState()
 
     var textInput by remember { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showProcessGraphDialog by remember { mutableStateOf(false) }
@@ -323,6 +327,8 @@ fun AssistantScreen(
                                                 }
                                                 viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
                                                 textInput = ""
+                                                keyboardController?.hide()
+                                                focusManager.clearFocus()
                                             }
                                         },
                                         enabled = textInput.isNotBlank(),
