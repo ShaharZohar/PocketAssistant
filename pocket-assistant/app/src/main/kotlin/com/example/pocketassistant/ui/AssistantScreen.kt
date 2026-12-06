@@ -21,10 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -40,8 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -634,6 +638,54 @@ fun ClaudeControllerBar(
     }
 }
 
+@Composable
+private fun CopyMessageButton(
+    textToCopy: String,
+    accentColor: Color = Color(0xFF00E5FF),
+    modifier: Modifier = Modifier
+) {
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1500)
+            copied = false
+        }
+    }
+
+    Surface(
+        color = accentColor.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.45f)),
+        modifier = modifier.clickable(enabled = textToCopy.isNotBlank()) {
+            clipboardManager.setText(AnnotatedString(textToCopy))
+            copied = true
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Icon(
+                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                contentDescription = if (copied) "Copied" else "Copy message",
+                tint = accentColor,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = if (copied) "Copied" else "Copy",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 /**
  * Visual differentiation between Ollama, Claude, and User.
  */
@@ -654,24 +706,37 @@ fun MessageBubble(
     ) {
         if (isUser) {
             // User Message Bubble
-            Text(
-                text = "You",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xAAFFFFFF),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+            ) {
+                if (msg.content.isNotBlank()) {
+                    CopyMessageButton(
+                        textToCopy = msg.content,
+                        accentColor = Color(0xFFB388FF)
+                    )
+                }
+                Text(
+                    text = "You",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xAAFFFFFF)
+                )
+            }
             Surface(
                 color = Color(0xFF6200EE),
                 shape = RoundedCornerShape(8.dp),
                 tonalElevation = 2.dp,
                 modifier = Modifier.widthIn(max = 300.dp)
             ) {
-                Text(
-                    text = msg.content,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(14.dp)
-                )
+                SelectionContainer {
+                    Text(
+                        text = msg.content,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
             }
         } else if (isClaude) {
             // Unified Claude Code Message Card (Emerald Green UI)
@@ -839,13 +904,15 @@ fun MessageBubble(
 
                     // Main Content (Pure Bottom Line!)
                     if (bottomLineContent.isNotBlank()) {
-                        Text(
-                            text = bottomLineContent,
-                            color = Color(0xFFE8F5E9),
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = bottomLineContent,
+                                color = Color(0xFFE8F5E9),
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
                     } else if (isExecuting && msg.thinkingText.isNullOrBlank() && effectiveSteps.isEmpty()) {
                         Text(
                             text = "⚡ Initializing and executing command...",
@@ -943,29 +1010,37 @@ fun MessageBubble(
                                 }
                             }
                         }
-                    } else if (onShowGraph != null) {
-                        // After execution completes: a discreet Flow inspect pill
+                    } else if (onShowGraph != null || bottomLineContent.isNotBlank()) {
+                        // After execution completes: Copy button & discreet Flow inspect pill
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color(0xFF0A1412))
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                         ) {
-                            Surface(
-                                color = Color(0x2200E5FF),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.8.dp, Color(0x6600E5FF)),
-                                modifier = Modifier.clickable { onShowGraph() }
-                            ) {
-                                Text(
-                                    "⚡ View Flow",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF00E5FF),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            if (bottomLineContent.isNotBlank()) {
+                                CopyMessageButton(
+                                    textToCopy = bottomLineContent,
+                                    accentColor = Color(0xFF00FF7F)
                                 )
+                            }
+                            if (onShowGraph != null) {
+                                Surface(
+                                    color = Color(0x2200E5FF),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.8.dp, Color(0x6600E5FF)),
+                                    modifier = Modifier.clickable { onShowGraph() }
+                                ) {
+                                    Text(
+                                        "⚡ View Flow",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF00E5FF),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1027,14 +1102,24 @@ fun MessageBubble(
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (msg.content.isNotBlank()) {
+                            CopyMessageButton(
+                                textToCopy = msg.content,
+                                accentColor = Color(0xFF00E5FF)
+                            )
+                        }
                     }
 
-                    Text(
-                        text = msg.content,
-                        color = Color(0xFFE8EAF6),
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = msg.content,
+                            color = Color(0xFFE8EAF6),
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp
+                        )
+                    }
                 }
             }
         }
