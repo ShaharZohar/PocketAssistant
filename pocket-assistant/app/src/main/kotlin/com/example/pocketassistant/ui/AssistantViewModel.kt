@@ -1043,8 +1043,11 @@ class AssistantViewModel @JvmOverloads constructor(
                     }
                     "done" -> {
                         taskCompletedOrFailed = true
+                        val res = event.result?.trim().orEmpty()
                         if (claudeOutput.isBlank()) {
-                            claudeOutput = event.result ?: "✓ Task completed successfully."
+                            claudeOutput = res.ifBlank { "✓ Task completed." }
+                        } else if (res.isNotBlank() && res != "Task completed." && res != "Task concluded." && res.length > claudeOutput.length) {
+                            claudeOutput = res
                         }
                         val (allSteps, cleanResponse) = parseStepsAndCleanContent(claudeOutput, accumulatedSteps)
                         _avatarVisualState.value = AvatarVisualState.SPEAKING
@@ -1172,8 +1175,10 @@ class AssistantViewModel @JvmOverloads constructor(
                 val (allSteps, cleanContent) = parseStepsAndCleanContent(currentMsg.content, currentMsg.subagentSteps)
                 val finalContent = if (cleanContent.isNotBlank()) {
                     cleanContent
+                } else if (accumulatedThinking.isNotBlank()) {
+                    accumulatedThinking.trim().takeLast(600)
                 } else {
-                    "✓ Task finished. Master plan and execution logs updated."
+                    "Task ended without a text response."
                 }
                 updatedList[messageIndex] = currentMsg.copy(
                     isExecuting = false,

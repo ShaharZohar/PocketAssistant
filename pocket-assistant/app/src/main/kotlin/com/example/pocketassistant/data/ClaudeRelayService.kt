@@ -236,7 +236,7 @@ class ClaudeRelayService {
             config {
                 retryOnConnectionFailure(true)
                 connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
+                readTimeout(600, java.util.concurrent.TimeUnit.SECONDS)
                 writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
             }
         }
@@ -245,8 +245,8 @@ class ClaudeRelayService {
         }
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000
-            requestTimeoutMillis = 300_000 // 5 minutes for agentic coding tasks
-            socketTimeoutMillis = 300_000
+            requestTimeoutMillis = 600_000 // 10 minutes for agentic coding tasks
+            socketTimeoutMillis = 600_000
         }
     }
 

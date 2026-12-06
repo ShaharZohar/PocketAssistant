@@ -1610,7 +1610,9 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             done_event_sent = False
             accumulated_stdout = ""
             final_result_summary = ""
+            last_assistant_text = ""
             has_streamed_deltas = False
+            has_turn_deltas = False
 
             def send_sse(payload_str):
                 if client_disconnected.is_set():
@@ -1762,13 +1764,16 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         if evt_type == "stream_event":
                             nested = evt_obj.get("event", {})
                             ntype = nested.get("type")
-                            if ntype == "content_block_delta":
+                            if ntype == "message_start":
+                                has_turn_deltas = False
+                            elif ntype == "content_block_delta":
                                 delta = nested.get("delta", {})
                                 dtype = delta.get("type")
                                 if dtype == "text_delta":
                                     delta_text = delta.get("text", "")
                                     accumulated_stdout += delta_text
                                     has_streamed_deltas = True
+                                    has_turn_deltas = True
                                     append_session_log(delta_text)
                                     send_sse(json.dumps({'type': 'stdout', 'text': delta_text}))
                                 elif dtype == "thinking_delta":
@@ -1846,10 +1851,14 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                 if isinstance(item, dict):
                                     if item.get("type") == "text":
                                         txt = item.get("text", "")
-                                        if not has_streamed_deltas and not accumulated_stdout:
-                                            accumulated_stdout = txt
-                                            append_session_log(txt)
-                                            send_sse(json.dumps({'type': 'stdout', 'text': txt}))
+                                        if txt.strip():
+                                            last_assistant_text = txt
+                                            if not has_turn_deltas and not accumulated_stdout.endswith(txt):
+                                                sep = "\n\n" if accumulated_stdout and not accumulated_stdout.endswith("\n") else ""
+                                                chunk = f"{sep}{txt}"
+                                                accumulated_stdout += chunk
+                                                append_session_log(chunk)
+                                                send_sse(json.dumps({'type': 'stdout', 'text': chunk}))
                                     elif item.get("type") == "tool_use":
                                         tname = item.get("name", "Tool")
                                         tinput = item.get("input", {})
@@ -1862,6 +1871,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                             'tool_input': input_str[:300]
                                         }))
                                         record_plan_step(tname, f"Tool {tname}", input_str[:120], session_id=session_id)
+                            has_turn_deltas = False
 
                         # 3. Subagent text or parent_tool_use_id
                         elif evt_obj.get("parent_tool_use_id"):
@@ -1880,10 +1890,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                             final_res = evt_obj.get("result", "")
                             if final_res:
                                 final_result_summary = final_res
-                                if not has_streamed_deltas and not accumulated_stdout:
-                                    accumulated_stdout = final_res
-                                    append_session_log(final_res)
-                                    send_sse(json.dumps({'type': 'stdout', 'text': final_res}))
+                                if final_res.strip() and final_res.strip() not in accumulated_stdout:
+                                    sep = "\n\n" if accumulated_stdout and not accumulated_stdout.endswith("\n") else ""
+                                    chunk = f"{sep}{final_res}"
+                                    accumulated_stdout += chunk
+                                    append_session_log(chunk)
+                                    send_sse(json.dumps({'type': 'stdout', 'text': chunk}))
 
                         # 5. System status
                         elif evt_type == "system":
@@ -1912,7 +1924,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
                 process.wait()
                 exit_code = process.returncode if process.returncode is not None else 0
-                outcome_summary = final_result_summary or accumulated_stdout or "Task completed."
+                outcome_summary = final_result_summary or last_assistant_text or accumulated_stdout or "Task completed."
                 append_session_log(f"\n\n=== Task Finished (Exit Code: {exit_code}) ===\n")
 
                 # Send completion event
