@@ -310,5 +310,77 @@ class TestClaudeRelayServer(unittest.TestCase):
             wfile.seek(0)
             self.assertEqual(wfile.read(), b"FAKE_AUDIO_BYTES_POST")
 
+    def test_approval_lifecycle_and_endpoints(self):
+        with claude_relay_server.APPROVAL_LOCK:
+            claude_relay_server.PENDING_APPROVALS.clear()
+
+        def make_handler(method_path, body_bytes=b""):
+            rfile = tempfile.SpooledTemporaryFile()
+            wfile = tempfile.SpooledTemporaryFile()
+            if body_bytes:
+                rfile.write(body_bytes)
+                rfile.seek(0)
+            h = claude_relay_server.ClaudeRelayHandler.__new__(claude_relay_server.ClaudeRelayHandler)
+            h.path = method_path
+            h.headers = {'Content-Length': str(len(body_bytes))}
+            h.rfile = rfile
+            h.wfile = wfile
+            h._headers_buffer = []
+            h.send_response = MagicMock()
+            h.send_header = MagicMock()
+            h.end_headers = MagicMock()
+            h._send_cors_headers = MagicMock()
+            return h, rfile, wfile
+
+        # 1. POST /api/approvals/request
+        req_payload = json.dumps({"action": "Deploy release", "details": "v1.2.3", "session_id": "s1"}).encode("utf-8")
+        h, rfile, wfile = make_handler("/api/approvals/request", req_payload)
+        h.do_POST()
+        rfile.close()
+        wfile.seek(0)
+        created = json.loads(wfile.read().decode("utf-8"))
+        wfile.close()
+        req_id = created["request_id"]
+        self.assertEqual(created["status"], "pending")
+        self.assertEqual(created["action"], "Deploy release")
+
+        # 2. GET /api/approvals/pending
+        h, rfile, wfile = make_handler("/api/approvals/pending")
+        h.do_GET()
+        rfile.close()
+        wfile.seek(0)
+        pending_resp = json.loads(wfile.read().decode("utf-8"))
+        wfile.close()
+        self.assertEqual(len(pending_resp["pending"]), 1)
+        self.assertEqual(pending_resp["pending"][0]["request_id"], req_id)
+
+        # 3. POST /api/approvals/respond/<id> (approve)
+        resp_payload = json.dumps({"approved": True}).encode("utf-8")
+        h, rfile, wfile = make_handler(f"/api/approvals/respond/{req_id}", resp_payload)
+        h.do_POST()
+        rfile.close()
+        wfile.seek(0)
+        resp_data = json.loads(wfile.read().decode("utf-8"))
+        wfile.close()
+        self.assertEqual(resp_data["status"], "approved")
+
+        # 4. GET /api/approvals/status/<id>
+        h, rfile, wfile = make_handler(f"/api/approvals/status/{req_id}")
+        h.do_GET()
+        rfile.close()
+        wfile.seek(0)
+        status_data = json.loads(wfile.read().decode("utf-8"))
+        wfile.close()
+        self.assertEqual(status_data["status"], "approved")
+
+        # 5. GET /api/approvals/pending should now be empty
+        h, rfile, wfile = make_handler("/api/approvals/pending")
+        h.do_GET()
+        rfile.close()
+        wfile.seek(0)
+        pending_after = json.loads(wfile.read().decode("utf-8"))
+        wfile.close()
+        self.assertEqual(pending_after["pending"], [])
+
 if __name__ == '__main__':
     unittest.main()

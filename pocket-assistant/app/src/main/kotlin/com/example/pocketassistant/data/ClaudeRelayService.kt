@@ -6,6 +6,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -224,6 +225,35 @@ data class ClaudeCommandsResponse(
     val commands: List<ClaudeSlashCommand> = emptyList()
 )
 
+@Serializable
+data class ApprovalRequest(
+    val request_id: String,
+    val action: String,
+    val details: String = "",
+    val session_id: String = "",
+    val status: String = "pending",
+    val created_at: Double = 0.0,
+    val resolved_at: Double? = null,
+    val reason: String = ""
+)
+
+@Serializable
+data class PendingApprovalsResponse(
+    val pending: List<ApprovalRequest> = emptyList()
+)
+
+@Serializable
+data class ApprovalDecisionRequest(
+    val approved: Boolean,
+    val reason: String = ""
+)
+
+@Serializable
+data class ApprovalDecisionResponse(
+    val status: String = "",
+    val request: ApprovalRequest? = null
+)
+
 class ClaudeRelayService {
 
     private val jsonParser = Json {
@@ -280,6 +310,37 @@ class ClaudeRelayService {
             val url = "http://$hostIp:$port/api/claude/commands"
             val response: String = client.get(url).body()
             jsonParser.decodeFromString<ClaudeCommandsResponse>(response).commands
+        }
+    }
+
+    /**
+     * Fetches currently pending interactive approval requests from the host relay server.
+     */
+    suspend fun fetchPendingApprovals(hostIp: String, port: Int = 8765): Result<List<ApprovalRequest>> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/approvals/pending"
+            val response: String = client.get(url).body()
+            jsonParser.decodeFromString<PendingApprovalsResponse>(response).pending
+        }
+    }
+
+    /**
+     * Submits an Approve or Decline decision for a pending approval request.
+     */
+    suspend fun respondToApproval(
+        hostIp: String,
+        requestId: String,
+        approved: Boolean,
+        reason: String = "",
+        port: Int = 8765
+    ): Result<ApprovalDecisionResponse> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/approvals/respond/$requestId"
+            val response: String = client.post(url) {
+                contentType(ContentType.Application.Json)
+                setBody(ApprovalDecisionRequest(approved = approved, reason = reason))
+            }.body()
+            jsonParser.decodeFromString<ApprovalDecisionResponse>(response)
         }
     }
 

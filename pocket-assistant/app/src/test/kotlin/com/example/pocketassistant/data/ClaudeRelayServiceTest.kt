@@ -267,5 +267,51 @@ class ClaudeRelayServiceTest {
         assertEquals("run_tests", resp.quick_actions[0].id)
         assertEquals("pocket-assistant", resp.workspaces[0].subpath)
     }
+
+    @Test
+    fun testApprovalModelsSerializationAndDeserialization() {
+        val pendingJson = """
+            {
+                "pending": [
+                    {
+                        "request_id": "ab12cd34",
+                        "action": "Delete temp branch",
+                        "details": "git branch -D tmp",
+                        "session_id": "sess-9",
+                        "status": "pending",
+                        "created_at": 1700000000.0
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val pendingResp = json.decodeFromString<PendingApprovalsResponse>(pendingJson)
+        assertEquals(1, pendingResp.pending.size)
+        assertEquals("ab12cd34", pendingResp.pending[0].request_id)
+        assertEquals("Delete temp branch", pendingResp.pending[0].action)
+        assertEquals("git branch -D tmp", pendingResp.pending[0].details)
+        assertEquals("pending", pendingResp.pending[0].status)
+
+        val decisionReq = ApprovalDecisionRequest(approved = false, reason = "Not now")
+        val encoded = json.encodeToString(ApprovalDecisionRequest.serializer(), decisionReq)
+        val decoded = json.decodeFromString<ApprovalDecisionRequest>(encoded)
+        assertFalse(decoded.approved)
+        assertEquals("Not now", decoded.reason)
+
+        val decisionRespJson = """
+            {
+                "status": "declined",
+                "request": {
+                    "request_id": "ab12cd34",
+                    "action": "Delete temp branch",
+                    "status": "declined",
+                    "reason": "Not now"
+                }
+            }
+        """.trimIndent()
+        val decisionResp = json.decodeFromString<ApprovalDecisionResponse>(decisionRespJson)
+        assertEquals("declined", decisionResp.status)
+        assertEquals("ab12cd34", decisionResp.request?.request_id)
+    }
 }
 

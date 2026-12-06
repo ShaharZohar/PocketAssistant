@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pocketassistant.data.ApprovalRequest
 import com.example.pocketassistant.voice.VoiceManager
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +79,8 @@ fun AssistantScreen(
     val claudeCommands by viewModel.claudeCommands.collectAsState()
     val assistantName by viewModel.assistantName.collectAsState()
     val assistantPersona by viewModel.assistantPersona.collectAsState()
+    val pendingApprovals by viewModel.pendingApprovals.collectAsState()
+    val resolvingApprovalIds by viewModel.resolvingApprovalIds.collectAsState()
 
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
@@ -188,6 +193,15 @@ fun AssistantScreen(
                 ClaudeControllerBar(
                     config = claudeConfig,
                     onOpenController = { showClaudeControllerDialog = true }
+                )
+            }
+
+            AnimatedVisibility(visible = pendingApprovals.isNotEmpty()) {
+                ApprovalRequestsBanner(
+                    approvals = pendingApprovals,
+                    resolvingIds = resolvingApprovalIds,
+                    onApprove = { reqId -> viewModel.respondToApproval(reqId, approve = true) },
+                    onDecline = { reqId -> viewModel.respondToApproval(reqId, approve = false) }
                 )
             }
 
@@ -632,6 +646,135 @@ fun ClaudeControllerBar(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalRequestsBanner(
+    approvals: List<ApprovalRequest>,
+    resolvingIds: Set<String>,
+    onApprove: (String) -> Unit,
+    onDecline: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        approvals.forEach { req ->
+            val isResolving = resolvingIds.contains(req.request_id)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF241B35),
+                border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.65f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Approval Required",
+                                tint = Color(0xFFFFB74D),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "APPROVAL REQUIRED",
+                                color = Color(0xFFFFB74D),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                        Text(
+                            text = "#${req.request_id}",
+                            color = Color.White.copy(alpha = 0.55f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    Text(
+                        text = req.action,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    if (req.details.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF120E1D)
+                        ) {
+                            Text(
+                                text = req.details,
+                                color = Color(0xFFD5CEE8),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onDecline(req.request_id) },
+                            enabled = !isResolving,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color(0xFFFF8A80)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Decline",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Decline", fontWeight = FontWeight.SemiBold)
+                        }
+
+                        Button(
+                            onClick = { onApprove(req.request_id) },
+                            enabled = !isResolving,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF00C853),
+                                contentColor = Color(0xFF06160C)
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Approve",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Approve", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.pocketassistant.data.ChatMessage
 import com.example.pocketassistant.data.ChatSession
 import com.example.pocketassistant.data.ChatSessionRepository
+import com.example.pocketassistant.data.ApprovalRequest
 import com.example.pocketassistant.data.ClaudeControllerConfig
 import com.example.pocketassistant.data.ClaudeRelayService
 import com.example.pocketassistant.data.ClaudeSlashCommand
@@ -20,6 +21,7 @@ import com.example.pocketassistant.voice.DevOpsVoiceSummarizer
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -377,6 +379,13 @@ class AssistantViewModel @JvmOverloads constructor(
     private val _systemProcesses = MutableStateFlow<SystemProcessesResponse?>(null)
     val systemProcesses: StateFlow<SystemProcessesResponse?> = _systemProcesses.asStateFlow()
 
+    // Interactive Remote Approvals (Approve / Decline)
+    private val _pendingApprovals = MutableStateFlow<List<ApprovalRequest>>(emptyList())
+    val pendingApprovals: StateFlow<List<ApprovalRequest>> = _pendingApprovals.asStateFlow()
+
+    private val _resolvingApprovalIds = MutableStateFlow<Set<String>>(emptySet())
+    val resolvingApprovalIds: StateFlow<Set<String>> = _resolvingApprovalIds.asStateFlow()
+
     // Tracks whether the last message was typed manually or spoken via voice
     private val _lastInputSource = MutableStateFlow(InputSource.MANUAL)
     val lastInputSource: StateFlow<InputSource> = _lastInputSource.asStateFlow()
@@ -391,6 +400,61 @@ class AssistantViewModel @JvmOverloads constructor(
         fetchSystemProcesses()
         fetchClaudeCommands()
         observeExternalCancelRequests()
+        startApprovalPolling()
+    }
+
+    private fun startApprovalPolling() {
+        viewModelScope.launch {
+            while (true) {
+                val host = _hostIp.value.trim()
+                if (host.isNotEmpty()) {
+                    claudeService.fetchPendingApprovals(host)
+                        .onSuccess { list ->
+                            _pendingApprovals.value = list
+                        }
+                }
+                val intervalMs = if (_isProcessing.value || _mode.value == AssistantMode.CLAUDE_CODE) {
+                    1500L
+                } else {
+                    4000L
+                }
+                delay(intervalMs)
+            }
+        }
+    }
+
+    fun refreshPendingApprovals() {
+        val host = _hostIp.value.trim()
+        if (host.isEmpty()) return
+        viewModelScope.launch {
+            claudeService.fetchPendingApprovals(host)
+                .onSuccess { list ->
+                    _pendingApprovals.value = list
+                }
+        }
+    }
+
+    fun respondToApproval(requestId: String, approve: Boolean, reason: String = "") {
+        val host = _hostIp.value.trim()
+        if (host.isEmpty() || _resolvingApprovalIds.value.contains(requestId)) return
+        _resolvingApprovalIds.value = _resolvingApprovalIds.value + requestId
+        viewModelScope.launch {
+            try {
+                claudeService.respondToApproval(
+                    hostIp = host,
+                    requestId = requestId,
+                    approved = approve,
+                    reason = reason
+                ).onSuccess {
+                    _pendingApprovals.value = _pendingApprovals.value.filterNot {
+                        it.request_id == requestId
+                    }
+                    refreshPendingApprovals()
+                }
+            } finally {
+                _resolvingApprovalIds.value = _resolvingApprovalIds.value - requestId
+            }
+        }
     }
 
     private fun observeExternalCancelRequests() {

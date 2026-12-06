@@ -384,6 +384,59 @@ ACTIVE_TASK = {
 }
 TASK_LOCK = threading.Lock()
 
+# Global Interactive Approval Store
+PENDING_APPROVALS = {}
+APPROVAL_LOCK = threading.Lock()
+
+
+def create_approval_request(action, details="", session_id=""):
+    """Creates and registers a new pending interactive approval request."""
+    request_id = str(uuid.uuid4())[:8]
+    entry = {
+        "request_id": request_id,
+        "action": str(action).strip(),
+        "details": str(details or ""),
+        "session_id": str(session_id or ""),
+        "status": "pending",
+        "created_at": time.time(),
+        "resolved_at": None,
+        "reason": ""
+    }
+    with APPROVAL_LOCK:
+        PENDING_APPROVALS[request_id] = entry
+    return dict(entry)
+
+
+def get_pending_approvals():
+    """Returns all currently pending approval requests ordered by creation time."""
+    with APPROVAL_LOCK:
+        pending = [
+            dict(v) for v in PENDING_APPROVALS.values()
+            if v.get("status") == "pending"
+        ]
+    pending.sort(key=lambda item: item.get("created_at", 0.0))
+    return {"pending": pending}
+
+
+def get_approval_status(request_id):
+    """Returns the current state dict for a given approval request ID, or None."""
+    with APPROVAL_LOCK:
+        entry = PENDING_APPROVALS.get(request_id)
+        return dict(entry) if entry is not None else None
+
+
+def respond_to_approval(request_id, approved, reason=""):
+    """Resolves a pending approval request as approved or declined."""
+    new_status = "approved" if approved else "declined"
+    with APPROVAL_LOCK:
+        entry = PENDING_APPROVALS.get(request_id)
+        if entry is None:
+            return None
+        entry["status"] = new_status
+        entry["resolved_at"] = time.time()
+        entry["reason"] = str(reason or "")
+        return dict(entry)
+
 # Cache the most recent web search result for follow-up source questions
 LAST_SEARCH_CONTEXT = {
     "query": "",
@@ -788,6 +841,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
 
+    def _send_json_response(self, status_code, payload):
+        body = json.dumps(payload).encode('utf-8')
+        self.send_response(status_code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path.startswith('/api/hello'):
             body = b'{"status":"ok"}'
@@ -822,6 +884,15 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == '/api/approvals/pending':
+            self._send_json_response(200, get_pending_approvals())
+        elif self.path.startswith('/api/approvals/status/'):
+            req_id = self.path[len('/api/approvals/status/'):].split('?', 1)[0].strip('/')
+            entry = get_approval_status(req_id)
+            if entry is None:
+                self._send_json_response(404, {"error": "Approval request not found"})
+            else:
+                self._send_json_response(200, entry)
         elif self.path == '/api/claude/commands':
             info = get_claude_slash_commands()
             body = json.dumps(info).encode('utf-8')
@@ -1506,6 +1577,56 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
+
+        # 2.5 Interactive Permission Approvals
+        elif self.path == '/api/approvals/request':
+            content_length = int(self.headers.get('Content-Length', 0))
+            if content_length <= 0:
+                self._send_json_response(400, {"error": "Missing request body"})
+                return
+            try:
+                data = json.loads(self.rfile.read(content_length).decode('utf-8'))
+            except Exception as e:
+                self._send_json_response(400, {"error": f"Invalid JSON: {e}"})
+                return
+            action = str(data.get("action", "")).strip()
+            if not action:
+                self._send_json_response(400, {"error": "Missing action"})
+                return
+            entry = create_approval_request(
+                action=action,
+                details=data.get("details", ""),
+                session_id=data.get("session_id", "")
+            )
+            self._send_json_response(200, entry)
+
+        elif self.path.startswith('/api/approvals/respond/'):
+            req_id = self.path[len('/api/approvals/respond/'):].split('?', 1)[0].strip('/')
+            content_length = int(self.headers.get('Content-Length', 0))
+            if content_length <= 0:
+                self._send_json_response(400, {"error": "Missing request body"})
+                return
+            try:
+                data = json.loads(self.rfile.read(content_length).decode('utf-8'))
+            except Exception as e:
+                self._send_json_response(400, {"error": f"Invalid JSON: {e}"})
+                return
+            if "approved" in data:
+                approved = bool(data["approved"])
+            elif "decision" in data:
+                decision = str(data["decision"]).strip().lower()
+                if decision not in ("approved", "approve", "declined", "decline", "denied", "deny"):
+                    self._send_json_response(400, {"error": f"Invalid decision: {decision}"})
+                    return
+                approved = decision in ("approved", "approve")
+            else:
+                self._send_json_response(400, {"error": "Missing approved or decision field"})
+                return
+            updated = respond_to_approval(req_id, approved=approved, reason=data.get("reason", ""))
+            if updated is None:
+                self._send_json_response(404, {"error": "Approval request not found"})
+                return
+            self._send_json_response(200, {"status": updated["status"], "request": updated})
 
         # 2.6 Neural Text-To-Speech Synthesis
         elif self.path.startswith('/api/tts'):
