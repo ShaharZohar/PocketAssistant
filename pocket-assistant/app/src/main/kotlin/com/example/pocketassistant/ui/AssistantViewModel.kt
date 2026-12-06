@@ -1050,12 +1050,11 @@ class AssistantViewModel @JvmOverloads constructor(
                             claudeOutput = res
                         }
                         val (allSteps, cleanResponse) = parseStepsAndCleanContent(claudeOutput, accumulatedSteps)
-                        _avatarVisualState.value = AvatarVisualState.SPEAKING
+                        _avatarVisualState.value = AvatarVisualState.IDLE
                         _avatarLastSpoken.value = cleanResponse
 
                         val lang = voiceManager?.sttLanguage?.value ?: "en"
                         val spokenSummary = DevOpsVoiceSummarizer.summarizeOutcome(prompt, claudeOutput, event.result, language = lang)
-                        voiceManager?.feedTokenToSpeech(spokenSummary)
                         voiceManager?.triggerSuccessFeedback()
                         fetchSystemProcesses()
                         TaskMonitorService.finishTask(getApplication(), summary = spokenSummary, isSuccess = true)
@@ -1065,12 +1064,11 @@ class AssistantViewModel @JvmOverloads constructor(
                         val errMsg = "❌ " + (event.message ?: "Task error")
                         addAlert("Claude", event.message ?: "Task error")
                         claudeOutput = if (claudeOutput.isBlank()) errMsg else "$claudeOutput\n\n$errMsg"
-                        _avatarVisualState.value = AvatarVisualState.SPEAKING
+                        _avatarVisualState.value = AvatarVisualState.IDLE
                         _avatarLastSpoken.value = errMsg
 
                         val lang = voiceManager?.sttLanguage?.value ?: "en"
                         val errSummary = if (lang == VoiceManager.STT_LANG_HEBREW || lang == "iw") "הרצת המשימה נעצרה עם שגיאה." else "Task stopped with an error."
-                        voiceManager?.feedTokenToSpeech(errSummary)
                         voiceManager?.triggerErrorFeedback()
                         fetchSystemProcesses()
                         TaskMonitorService.finishTask(getApplication(), summary = event.message ?: errSummary, isSuccess = false)
@@ -1094,7 +1092,6 @@ class AssistantViewModel @JvmOverloads constructor(
                     _messages.value = updatedList
                 }
             }
-            voiceManager?.flushRemainingSpeech()
         } catch (e: CancellationException) {
             taskCompletedOrFailed = true
             TaskMonitorService.cancelTask(getApplication())
@@ -1120,8 +1117,6 @@ class AssistantViewModel @JvmOverloads constructor(
             }
             val stopNotice = "Command execution stopped by user."
             _avatarLastSpoken.value = stopNotice
-            voiceManager?.feedTokenToSpeech("Command execution stopped.")
-            voiceManager?.flushRemainingSpeech()
         } catch (e: Exception) {
             taskCompletedOrFailed = true
             if (claudeOutput.contains("✓ Completed") || claudeOutput.contains("exit code")) {
@@ -1163,8 +1158,6 @@ class AssistantViewModel @JvmOverloads constructor(
                 _messages.value = updatedList
             }
             _avatarLastSpoken.value = "Connection interrupted: $errorSummary"
-            voiceManager?.feedTokenToSpeech("Connection interrupted.")
-            voiceManager?.flushRemainingSpeech()
         } finally {
             // Anti-Hang Final Guarantee: Ensure message is NEVER left in isExecuting = true!
             if (!taskCompletedOrFailed && messageIndex < _messages.value.size) {
