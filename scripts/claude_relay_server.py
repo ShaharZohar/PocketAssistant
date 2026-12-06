@@ -1611,6 +1611,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             accumulated_stdout = ""
             final_result_summary = ""
             last_assistant_text = ""
+            executed_tools = []
             has_streamed_deltas = False
             has_turn_deltas = False
 
@@ -1804,6 +1805,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                     tname = cb.get("name", "Tool")
                                     tinput = cb.get("input", {})
                                     input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                    executed_tools.append(f"{tname}: {input_str[:80]}")
                                     append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                     with TASK_LOCK:
                                         ACTIVE_TASK["active_tool"] = tname
@@ -1825,6 +1827,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                 tname = nested.get("name", "Tool")
                                 tinput = nested.get("input", {})
                                 input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                executed_tools.append(f"{tname}: {input_str[:80]}")
                                 append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                 with TASK_LOCK:
                                     ACTIVE_TASK["active_tool"] = tname
@@ -1863,6 +1866,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                                         tname = item.get("name", "Tool")
                                         tinput = item.get("input", {})
                                         input_str = json.dumps(tinput) if isinstance(tinput, (dict, list)) else str(tinput)
+                                        executed_tools.append(f"{tname}: {input_str[:80]}")
                                         append_session_log(f"\n[Tool: {tname}] {input_str[:120]}\n")
                                         send_sse(json.dumps({
                                             'type': 'tool_use',
@@ -1924,7 +1928,23 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
                 process.wait()
                 exit_code = process.returncode if process.returncode is not None else 0
-                outcome_summary = final_result_summary or last_assistant_text or accumulated_stdout or "Task completed."
+                outcome_summary = (final_result_summary or last_assistant_text or accumulated_stdout).strip()
+                if not outcome_summary:
+                    tools_preview = "\n".join(f"• {t}" for t in executed_tools[-8:])
+                    if exit_code in (143, -15, 137, -9):
+                        outcome_summary = (
+                            f"⚠️ Claude Code timed out after {WATCHDOG_TIMEOUT_SECS}s (exit code {exit_code}) before producing a final response.\n"
+                            + (f"\nLast actions:\n{tools_preview}" if tools_preview else "")
+                        )
+                    elif exit_code != 0:
+                        outcome_summary = (
+                            f"❌ Claude Code exited with code {exit_code} without a text response.\n"
+                            + (f"\nLast actions:\n{tools_preview}" if tools_preview else "")
+                        )
+                    elif tools_preview:
+                        outcome_summary = f"Completed actions:\n{tools_preview}"
+                    else:
+                        outcome_summary = "Claude Code finished with no text output."
                 append_session_log(f"\n\n=== Task Finished (Exit Code: {exit_code}) ===\n")
 
                 # Send completion event

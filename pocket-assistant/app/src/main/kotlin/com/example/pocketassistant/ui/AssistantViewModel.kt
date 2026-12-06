@@ -1044,8 +1044,12 @@ class AssistantViewModel @JvmOverloads constructor(
                     "done" -> {
                         taskCompletedOrFailed = true
                         val res = event.result?.trim().orEmpty()
+                        val exitCode = event.exit_code ?: 0
                         if (claudeOutput.isBlank()) {
-                            claudeOutput = res.ifBlank { "✓ Task completed." }
+                            claudeOutput = res.ifBlank {
+                                if (exitCode != 0) "⚠️ Claude Code exited with code $exitCode without a text response."
+                                else "Claude Code finished with no text output."
+                            }
                         } else if (res.isNotBlank() && res != "Task completed." && res != "Task concluded." && res.length > claudeOutput.length) {
                             claudeOutput = res
                         }
