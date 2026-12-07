@@ -18,11 +18,14 @@ if "https_proxy" in os.environ:
     del os.environ["https_proxy"]
 
 import re
+import hmac
 import json
 import time
 import uuid
 import shutil
 import socket
+import secrets
+import argparse
 import threading
 import subprocess
 import urllib.request
@@ -34,8 +37,41 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import web_search_engine
 import tts_service
 
-PORT = 8765
-HOST = '0.0.0.0'  # Bind to all interfaces for LAN / Tailscale access
+PORT = int(os.environ.get('RELAY_PORT', 8765))
+HOST = os.environ.get('RELAY_HOST', '0.0.0.0')  # Bind to all interfaces by default for LAN / Tailscale access
+RELAY_AUTH_TOKEN = os.environ.get('RELAY_AUTH_TOKEN', '').strip()
+TAILSCALE_ONLY = os.environ.get('RELAY_TAILSCALE_ONLY', '').strip().lower() in ('1', 'true', 'yes')
+CORS_ORIGIN = os.environ.get('RELAY_CORS_ORIGIN', '*')
+
+
+def extract_bearer_token(auth_header: str | None) -> str | None:
+    """Extracts a Bearer token from an Authorization header, matching the scheme case-insensitively."""
+    if not auth_header:
+        return None
+    parts = auth_header.strip().split(None, 1)
+    if len(parts) < 2 or parts[0].lower() != 'bearer':
+        return None
+    token = parts[1].strip()
+    return token if token else None
+
+
+def is_authorized(auth_header: str | None, expected_token: str | None) -> bool:
+    """Validates the Authorization Bearer token using constant-time comparison."""
+    if not expected_token:
+        return True
+    provided = extract_bearer_token(auth_header)
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected_token)
+
+
+def resolve_bind_hosts(tailscale_only: bool, ts_ip: str | None, default_host: str = '0.0.0.0') -> list[str]:
+    """Resolves bind addresses: Tailscale IP + 127.0.0.1 when tailscale_only is enabled, else default_host."""
+    if tailscale_only:
+        if ts_ip and ts_ip != '127.0.0.1':
+            return ['127.0.0.1', ts_ip]
+        return ['127.0.0.1']
+    return [default_host]
 
 # Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
 # Strict Workspace Sandbox: Claude Code is strictly confined to hybrid-workspace
@@ -691,10 +727,14 @@ def build_claude_command(prompt, data=None, workspace=None):
 
     cmd = [claude_bin, '-p', prompt]
 
-    # Model option
+    # Model option: pass local Ollama models (e.g. gemma4:31b, qwen2.5:7b) directly;
+    # map legacy Anthropic model IDs to gemma4:31b for local Ollama execution.
     model = data.get('model')
     if model:
-        cmd.extend(['--model', str(model)])
+        model_str = str(model).strip()
+        if model_str.lower().startswith('claude-') or model_str.lower() in ('sonnet', 'opus', 'haiku'):
+            model_str = 'gemma4:31b'
+        cmd.extend(['--model', model_str])
 
     # Permission mode & Dangerously Skip Permissions
     perm_mode = data.get('permission_mode', 'bypassPermissions')
@@ -819,9 +859,23 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             pass
 
     def _send_cors_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Origin', CORS_ORIGIN)
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, anthropic-version, x-api-key')
+
+    def _require_auth(self) -> bool:
+        """Verifies Bearer token auth when RELAY_AUTH_TOKEN is configured. Sends 401 and returns False on failure."""
+        if is_authorized(self.headers.get('Authorization'), RELAY_AUTH_TOKEN):
+            return True
+        body = json.dumps({'error': 'Unauthorized: invalid or missing Bearer token'}).encode('utf-8')
+        self.send_response(401)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('WWW-Authenticate', 'Bearer')
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+        return False
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -866,7 +920,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 'status': 'online',
                 'claude_available': claude_installed,
                 'default_workspace': ALLOWED_WORKSPACE,
-                'workspace_restricted': True
+                'workspace_restricted': True,
+                'auth_required': bool(RELAY_AUTH_TOKEN)
             }
             body = json.dumps(response).encode('utf-8')
             self.send_response(200)
@@ -875,7 +930,11 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(body)
-        elif self.path in ('/api/claude/options', '/api/claude/config'):
+            return
+
+        if not self._require_auth():
+            return
+        if self.path in ('/api/claude/options', '/api/claude/config'):
             info = get_claude_controller_options()
             body = json.dumps(info).encode('utf-8')
             self.send_response(200)
@@ -1469,6 +1528,9 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         # 1. Anthropic API Proxy for Claude Code (Intercepts /v1/messages, strips thinking, forwards to LiteLLM)
         if self.path.startswith('/v1/'):
+            client_ip = self.client_address[0] if self.client_address else ''
+            if client_ip not in ('127.0.0.1', '::1') and not self._require_auth():
+                return
             content_length = int(self.headers.get('Content-Length', 0))
             raw_body = self.rfile.read(content_length)
 
@@ -1515,6 +1577,8 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(err_bytes)
 
         # 2. Ollama Chat Streaming with Google & Web Search Grounding
+        elif not self._require_auth():
+            return
         elif self.path.startswith('/api/chat'):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length)
@@ -1687,11 +1751,14 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             cmd = build_claude_command(prompt, data=data, workspace=workspace)
 
             env = os.environ.copy()
-            # Point Claude's Anthropic base URL to this relay server (:8765) to intercept /api/hello & strip thinking
-            env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{PORT}"
-            env["ANTHROPIC_API_KEY"] = "sk-ollama-local"
+            # Point Claude Code directly to Ollama's Anthropic-compatible API (:11434)
+            env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:11434"
+            env["ANTHROPIC_AUTH_TOKEN"] = "ollama"
+            env["ANTHROPIC_API_KEY"] = ""
             env["NO_PROXY"] = "*"
             env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
+            if RELAY_AUTH_TOKEN:
+                env["RELAY_AUTH_TOKEN"] = RELAY_AUTH_TOKEN
 
             print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace}, session: {session_id})")
 
@@ -2131,25 +2198,72 @@ def get_tailscale_ip():
         pass
     return None
 
-def run_server():
+def _start_http_server(bind_host: str, port: int) -> ThreadingHTTPServer:
     ThreadingHTTPServer.allow_reuse_address = True
-    server = ThreadingHTTPServer((HOST, PORT), ClaudeRelayHandler)
+    server = ThreadingHTTPServer((bind_host, port), ClaudeRelayHandler)
     server.daemon_threads = True
     try:
         server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     except Exception:
         pass
+    return server
+
+
+def run_server(argv=None):
+    global RELAY_AUTH_TOKEN, TAILSCALE_ONLY, PORT, HOST
+    parser = argparse.ArgumentParser(description="PocketAssistant Claude Relay & Architecture Gateway")
+    parser.add_argument("--token", default=None, help="Bearer auth token (overrides RELAY_AUTH_TOKEN env var).")
+    parser.add_argument("--require-auth", action="store_true", help="Generate a random Bearer token if none is configured.")
+    parser.add_argument("--tailscale-only", action="store_true", help="Bind only to Tailscale IP + 127.0.0.1 instead of 0.0.0.0.")
+    parser.add_argument("--port", type=int, default=PORT, help=f"Port to listen on (default: {PORT}).")
+    args, _ = parser.parse_known_args(argv)
+
+    PORT = args.port
+    if args.token is not None:
+        RELAY_AUTH_TOKEN = args.token.strip()
+    if args.require_auth and not RELAY_AUTH_TOKEN:
+        RELAY_AUTH_TOKEN = secrets.token_urlsafe(32)
+    if args.tailscale_only:
+        TAILSCALE_ONLY = True
+
     ts_ip = get_tailscale_ip()
+    bind_hosts = resolve_bind_hosts(TAILSCALE_ONLY, ts_ip, HOST)
+    servers = [_start_http_server(h, PORT) for h in bind_hosts]
+
     print(f"🚀 Claude Relay & Architecture Gateway active on port {PORT}")
     print(f"📂 Workspace Sandbox Enforced: {ALLOWED_WORKSPACE}")
+    print(f"🌐 Bound Interfaces: {', '.join(f'{h}:{PORT}' for h in bind_hosts)}")
+    if RELAY_AUTH_TOKEN:
+        if args.require_auth and not os.environ.get('RELAY_AUTH_TOKEN') and args.token is None:
+            print(f"🔐 Bearer Auth ENABLED (generated token): {RELAY_AUTH_TOKEN}")
+        else:
+            print("🔐 Bearer Auth ENABLED (configured via RELAY_AUTH_TOKEN / --token)")
+    else:
+        print("⚠️  Bearer Auth DISABLED (set RELAY_AUTH_TOKEN or pass --require-auth to enforce)")
     if ts_ip:
         print(f"🔒 Tailscale IP Detected: http://{ts_ip}:{PORT}")
+    elif TAILSCALE_ONLY:
+        print("⚠️  --tailscale-only requested, but no Tailscale IP found; bound to 127.0.0.1 only.")
     else:
         print(f"👉 Connect via Mac's LAN IP (http://192.168.x.x:{PORT}) or Tailscale IP")
+
     try:
-        server.serve_forever()
+        if len(servers) == 1:
+            servers[0].serve_forever()
+        else:
+            threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers[1:]]
+            for t in threads:
+                t.start()
+            servers[0].serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down server.")
+    finally:
+        for s in servers:
+            try:
+                s.shutdown()
+                s.server_close()
+            except Exception:
+                pass
 
 if __name__ == '__main__':
     run_server()

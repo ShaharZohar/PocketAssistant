@@ -77,6 +77,7 @@ fun AvatarScreen(
     val lastSpokenText by viewModel.avatarLastSpoken.collectAsState()
     val activeAgent by viewModel.activeAgentTag.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
+    val relayAuthToken by viewModel.relayAuthToken.collectAsState()
     val currentMode by viewModel.mode.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
@@ -628,6 +629,7 @@ fun AvatarScreen(
     if (showSettingsDialog) {
         AppSettingsDialog(
             currentIp = hostIp,
+            currentAuthToken = relayAuthToken,
             assistantName = assistantName,
             assistantPersona = assistantPersona,
             voiceManager = voiceManager,
@@ -637,6 +639,7 @@ fun AvatarScreen(
             onSelectModel = { viewModel.setOllamaModel(it) },
             onSyncModels = { viewModel.syncOllamaModels() },
             onSaveIdentity = { name, persona -> viewModel.updateAssistantIdentity(name, persona) },
+            onSaveAuthToken = { viewModel.setRelayAuthToken(it) },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )

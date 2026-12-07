@@ -1,11 +1,11 @@
 model_list:
   - model_name: claude-3-7-sonnet-20250219
     litellm_params:
-      model: ollama_chat/qwen2.5:7b
+      model: ollama_chat/gemma4:31b
       api_base: http://localhost:11434
   - model_name: claude-3-5-sonnet-20241022
     litellm_params:
-      model: ollama_chat/qwen2.5:7b
+      model: ollama_chat/gemma4:31b
       api_base: http://localhost:11434
   - model_name: claude-3-5-haiku-20241022
     litellm_params:
@@ -13,15 +13,15 @@ model_list:
       api_base: http://localhost:11434
   - model_name: claude-3-opus-20240229
     litellm_params:
-      model: ollama_chat/qwen2.5:7b
+      model: ollama_chat/gemma4:31b
       api_base: http://localhost:11434
   - model_name: claude-opus-5-5
     litellm_params:
-      model: ollama_chat/qwen2.5:7b
+      model: ollama_chat/gemma4:31b
       api_base: http://localhost:11434
   - model_name: "*"
     litellm_params:
-      model: ollama_chat/qwen2.5:7b
+      model: ollama_chat/gemma4:31b
       api_base: http://localhost:11434
 
 general_settings:

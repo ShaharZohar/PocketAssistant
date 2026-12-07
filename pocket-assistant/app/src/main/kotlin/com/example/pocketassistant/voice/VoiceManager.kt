@@ -77,7 +77,8 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
             Build.MODEL.contains("sdk") ||
             Build.HARDWARE.contains("ranchu") ||
             Build.HARDWARE.contains("goldfish")
-        ) "10.0.2.2" else "192.168.68.105") ?: "192.168.68.105"
+        ) "10.0.2.2" else "192.168.68.105") ?: "192.168.68.105",
+        authToken = prefs.getString("relay_auth_token", "") ?: ""
     )
 
     private var tts: TextToSpeech? = null
@@ -238,6 +239,12 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     fun setRelayHost(ip: String) {
         relayAudioPlayer.relayHost = ip
         prefs.edit().putString("relay_host", ip).apply()
+    }
+
+    fun setRelayAuthToken(token: String) {
+        val trimmed = token.trim()
+        relayAudioPlayer.authToken = trimmed
+        prefs.edit().putString("relay_auth_token", trimmed).apply()
     }
 
     fun setSttEngine(engine: String) {

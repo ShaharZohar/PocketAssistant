@@ -145,7 +145,7 @@ class TestClaudeRelayServer(unittest.TestCase):
         self.assertIn("-p", cmd)
         self.assertIn("Analyze architecture", cmd)
         self.assertIn("--model", cmd)
-        self.assertIn("claude-3-7-sonnet", cmd)
+        self.assertIn("gemma4:31b", cmd)
         self.assertIn("--permission-mode", cmd)
         self.assertIn("planOnly", cmd)
         self.assertNotIn("--dangerously-skip-permissions", cmd)
@@ -381,6 +381,88 @@ class TestClaudeRelayServer(unittest.TestCase):
         pending_after = json.loads(wfile.read().decode("utf-8"))
         wfile.close()
         self.assertEqual(pending_after["pending"], [])
+
+    def test_bearer_auth_helpers_and_bind_hosts(self):
+        self.assertEqual(claude_relay_server.extract_bearer_token("Bearer SecretToken123"), "SecretToken123")
+        self.assertEqual(claude_relay_server.extract_bearer_token("bearer   MyToken  "), "MyToken")
+        self.assertIsNone(claude_relay_server.extract_bearer_token("Basic abc"))
+        self.assertIsNone(claude_relay_server.extract_bearer_token("Bearer   "))
+        self.assertIsNone(claude_relay_server.extract_bearer_token(None))
+
+        self.assertTrue(claude_relay_server.is_authorized(None, ""))
+        self.assertTrue(claude_relay_server.is_authorized("Bearer SecretToken123", "SecretToken123"))
+        self.assertFalse(claude_relay_server.is_authorized("Bearer secrettoken123", "SecretToken123"))
+        self.assertFalse(claude_relay_server.is_authorized(None, "SecretToken123"))
+
+        self.assertEqual(
+            claude_relay_server.resolve_bind_hosts(True, "100.99.93.43"),
+            ["127.0.0.1", "100.99.93.43"],
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_bind_hosts(True, None),
+            ["127.0.0.1"],
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_bind_hosts(False, "100.99.93.43"),
+            ["0.0.0.0"],
+        )
+
+    def test_handler_enforces_bearer_token_except_health(self):
+        import io
+        orig_token = claude_relay_server.RELAY_AUTH_TOKEN
+        claude_relay_server.RELAY_AUTH_TOKEN = "TopSecret-Token"
+        try:
+            def make_handler(path, headers=None):
+                h = claude_relay_server.ClaudeRelayHandler.__new__(claude_relay_server.ClaudeRelayHandler)
+                h.path = path
+                h.headers = headers or {}
+                h.client_address = ("192.168.1.50", 54321)
+                h.rfile = io.BytesIO(b"")
+                wfile = io.BytesIO()
+                h.wfile = wfile
+                h.send_response = MagicMock()
+                h.send_header = MagicMock()
+                h.end_headers = MagicMock()
+                h._send_cors_headers = MagicMock()
+                return h, wfile
+
+            # /health remains accessible without auth and reports auth_required=True
+            h, wfile = make_handler("/health")
+            h.do_GET()
+            h.send_response.assert_called_with(200)
+            wfile.seek(0)
+            health = json.loads(wfile.read().decode("utf-8"))
+            self.assertTrue(health["auth_required"])
+
+            # /api/processes without token -> 401
+            h, wfile = make_handler("/api/processes")
+            h.do_GET()
+            h.send_response.assert_called_with(401)
+
+            # /api/processes with wrong token -> 401
+            h, wfile = make_handler("/api/processes", {"Authorization": "Bearer wrong"})
+            h.do_GET()
+            h.send_response.assert_called_with(401)
+
+            # /api/processes with valid token -> 200
+            h, wfile = make_handler("/api/processes", {"Authorization": "Bearer TopSecret-Token"})
+            h.do_GET()
+            h.send_response.assert_called_with(200)
+
+            # POST /api/approvals/request without token -> 401
+            h, wfile = make_handler("/api/approvals/request")
+            h.do_POST()
+            h.send_response.assert_called_with(401)
+        finally:
+            claude_relay_server.RELAY_AUTH_TOKEN = orig_token
+
+    def test_build_claude_command_maps_local_ollama_models(self):
+        cmd_gemma = claude_relay_server.build_claude_command("hello", {"model": "gemma4:31b"})
+        self.assertIn("gemma4:31b", cmd_gemma)
+
+        cmd_legacy = claude_relay_server.build_claude_command("hello", {"model": "claude-3-7-sonnet-20250219"})
+        self.assertIn("gemma4:31b", cmd_legacy)
+        self.assertNotIn("claude-3-7-sonnet-20250219", cmd_legacy)
 
 if __name__ == '__main__':
     unittest.main()

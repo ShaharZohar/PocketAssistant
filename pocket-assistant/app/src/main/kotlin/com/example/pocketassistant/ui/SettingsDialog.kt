@@ -11,12 +11,16 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.voice.VoiceManager
@@ -26,6 +30,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppSettingsDialog(
     currentIp: String,
+    currentAuthToken: String = "",
     assistantName: String = DEFAULT_ASSISTANT_NAME,
     assistantPersona: String = DEFAULT_ASSISTANT_PERSONA,
     voiceManager: VoiceManager,
@@ -35,12 +40,15 @@ fun AppSettingsDialog(
     onSelectModel: (String) -> Unit,
     onSyncModels: () -> Unit,
     onSaveIdentity: (String, String) -> Unit = { _, _ -> },
+    onSaveAuthToken: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSaveIp: (String) -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
 
     var tempIp by remember { mutableStateOf(currentIp) }
+    var tempAuthToken by remember(currentAuthToken) { mutableStateOf(currentAuthToken) }
+    var showAuthToken by remember { mutableStateOf(false) }
     var tempName by remember(assistantName) { mutableStateOf(assistantName) }
     var tempPersona by remember(assistantPersona) { mutableStateOf(assistantPersona) }
 
@@ -132,6 +140,24 @@ fun AppSettingsDialog(
                     onValueChange = { tempIp = it },
                     label = { Text("Mac Host IP Address") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = tempAuthToken,
+                    onValueChange = { tempAuthToken = it },
+                    label = { Text("Relay Auth Token (Bearer)") },
+                    placeholder = { Text("Optional shared secret") },
+                    singleLine = true,
+                    visualTransformation = if (showAuthToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showAuthToken = !showAuthToken }) {
+                            Icon(
+                                imageVector = if (showAuthToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showAuthToken) "Hide token" else "Show token"
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -379,6 +405,8 @@ fun AppSettingsDialog(
             Button(
                 onClick = {
                     onSaveIdentity(tempName, tempPersona)
+                    onSaveAuthToken(tempAuthToken)
+                    voiceManager.setRelayAuthToken(tempAuthToken)
                     onSaveIp(tempIp)
                     voiceManager.setVoice(tempVoice)
                     voiceManager.setSpeechRate(tempRate)

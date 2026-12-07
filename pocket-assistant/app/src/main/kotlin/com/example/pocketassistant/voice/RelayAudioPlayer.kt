@@ -24,7 +24,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class RelayAudioPlayer(
     private val context: Context,
     var relayHost: String = "10.0.2.2",
-    var relayPort: Int = 8765
+    var relayPort: Int = 8765,
+    var authToken: String = ""
 ) {
     companion object {
         private const val TAG = "RelayAudioPlayer"
@@ -169,6 +170,10 @@ class RelayAudioPlayer(
                 readTimeout = READ_TIMEOUT_MS
                 doInput = true
                 setRequestProperty("User-Agent", "PocketAssistant-Android/1.0")
+                val token = authToken.trim()
+                if (token.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
             }
 
             val code = connection.responseCode

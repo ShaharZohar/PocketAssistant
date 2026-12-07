@@ -5,11 +5,14 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -256,6 +259,16 @@ data class ApprovalDecisionResponse(
 
 class ClaudeRelayService {
 
+    @Volatile
+    var authToken: String = ""
+
+    private fun HttpRequestBuilder.applyAuth(token: String = authToken) {
+        val trimmed = token.trim()
+        if (trimmed.isNotEmpty()) {
+            header(HttpHeaders.Authorization, "Bearer $trimmed")
+        }
+    }
+
     private val jsonParser = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -297,7 +310,7 @@ class ClaudeRelayService {
     suspend fun fetchSystemProcesses(hostIp: String, port: Int = 8765): Result<SystemProcessesResponse> {
         return runCatching {
             val url = "http://$hostIp:$port/api/processes"
-            val response: String = client.get(url).body()
+            val response: String = client.get(url) { applyAuth() }.body()
             jsonParser.decodeFromString<SystemProcessesResponse>(response)
         }
     }
@@ -308,7 +321,7 @@ class ClaudeRelayService {
     suspend fun fetchClaudeCommands(hostIp: String, port: Int = 8765): Result<List<ClaudeSlashCommand>> {
         return runCatching {
             val url = "http://$hostIp:$port/api/claude/commands"
-            val response: String = client.get(url).body()
+            val response: String = client.get(url) { applyAuth() }.body()
             jsonParser.decodeFromString<ClaudeCommandsResponse>(response).commands
         }
     }
@@ -319,7 +332,7 @@ class ClaudeRelayService {
     suspend fun fetchPendingApprovals(hostIp: String, port: Int = 8765): Result<List<ApprovalRequest>> {
         return runCatching {
             val url = "http://$hostIp:$port/api/approvals/pending"
-            val response: String = client.get(url).body()
+            val response: String = client.get(url) { applyAuth() }.body()
             jsonParser.decodeFromString<PendingApprovalsResponse>(response).pending
         }
     }
@@ -337,6 +350,7 @@ class ClaudeRelayService {
         return runCatching {
             val url = "http://$hostIp:$port/api/approvals/respond/$requestId"
             val response: String = client.post(url) {
+                applyAuth()
                 contentType(ContentType.Application.Json)
                 setBody(ApprovalDecisionRequest(approved = approved, reason = reason))
             }.body()
@@ -350,7 +364,7 @@ class ClaudeRelayService {
     suspend fun fetchClaudeOptions(hostIp: String, port: Int = 8765): Result<ClaudeOptionsResponse> {
         return runCatching {
             val url = "http://$hostIp:$port/api/claude/options"
-            val response: String = client.get(url).body()
+            val response: String = client.get(url) { applyAuth() }.body()
             jsonParser.decodeFromString<ClaudeOptionsResponse>(response)
         }
     }
@@ -368,6 +382,7 @@ class ClaudeRelayService {
         val sessionField = if (sessionId != null) "\"$sessionId\"" else "null"
         val bodyPayload = """{"session_id":$sessionField,"all":$clearAll}"""
         client.preparePost(url) {
+            applyAuth()
             contentType(ContentType.Application.Json)
             setBody(bodyPayload)
         }.execute { /* consume */ }
@@ -410,6 +425,7 @@ class ClaudeRelayService {
         )
 
         client.preparePost(url) {
+            applyAuth()
             contentType(ContentType.Application.Json)
             setBody(request)
         }.execute { response ->

@@ -176,6 +176,17 @@ class AssistantViewModel @JvmOverloads constructor(
     )
     val hostIp: StateFlow<String> = _hostIp.asStateFlow()
 
+    private val _relayAuthToken = MutableStateFlow(
+        claudePrefs.getString("relay_auth_token", "") ?: ""
+    )
+    val relayAuthToken: StateFlow<String> = _relayAuthToken.asStateFlow()
+
+    init {
+        val initialToken = _relayAuthToken.value.trim()
+        claudeService.authToken = initialToken
+        ollamaService.authToken = initialToken
+    }
+
     private val _mode = MutableStateFlow(AssistantMode.OLLAMA_CHAT)
     val mode: StateFlow<AssistantMode> = _mode.asStateFlow()
 
@@ -632,6 +643,14 @@ class AssistantViewModel @JvmOverloads constructor(
         claudePrefs.edit().putString("saved_host_ip", ip).apply()
         syncOllamaModels()
         checkServicesStatus()
+    }
+
+    fun setRelayAuthToken(token: String) {
+        val trimmed = token.trim()
+        _relayAuthToken.value = trimmed
+        claudePrefs.edit().putString("relay_auth_token", trimmed).apply()
+        claudeService.authToken = trimmed
+        ollamaService.authToken = trimmed
     }
 
     fun setOllamaModel(model: String) {

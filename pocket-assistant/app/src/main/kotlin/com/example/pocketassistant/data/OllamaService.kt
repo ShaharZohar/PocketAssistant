@@ -5,10 +5,13 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -53,6 +56,16 @@ data class OllamaTagsResponse(
 
 class OllamaService {
 
+    @Volatile
+    var authToken: String = ""
+
+    private fun HttpRequestBuilder.applyAuth(token: String = authToken) {
+        val trimmed = token.trim()
+        if (trimmed.isNotEmpty()) {
+            header(HttpHeaders.Authorization, "Bearer $trimmed")
+        }
+    }
+
     private val jsonParser = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -75,7 +88,7 @@ class OllamaService {
     suspend fun fetchInstalledModels(hostIp: String, port: Int = 8765): Result<List<String>> {
         return runCatching {
             val url = "http://$hostIp:$port/api/tags"
-            val response: String = client.get(url).body()
+            val response: String = client.get(url) { applyAuth() }.body()
             val parsed = jsonParser.decodeFromString<OllamaTagsResponse>(response)
             parsed.models.map { it.name }.filter { it.isNotBlank() }
         }
@@ -98,6 +111,7 @@ class OllamaService {
         )
 
         client.preparePost(url) {
+            applyAuth()
             contentType(ContentType.Application.Json)
             setBody(requestBody)
         }.execute { response ->

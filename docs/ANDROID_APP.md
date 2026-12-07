@@ -2,8 +2,6 @@
 
 PocketAssistant is a Kotlin / Jetpack Compose Material 3 Android application (`minSdk = 26`, `targetSdk = 36`) for conversational voice AI, remote Claude Code execution, and live agent monitoring.
 
-> **Note on `mobile-assistant/`**: The `mobile-assistant/` directory contains an earlier prototype (`com.assistant.app`). Active development, unit tests, and UI features live in `pocket-assistant/` (`com.example.pocketassistant`).
-
 ---
 
 ## 1. Key Features

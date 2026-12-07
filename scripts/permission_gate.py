@@ -13,16 +13,20 @@ Exit codes:
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
 
 
-def _http_json(url, method="GET", payload=None, timeout=10.0):
+def _http_json(url, method="GET", payload=None, timeout=10.0, auth_token=None):
     """Performs an HTTP JSON request using only Python stdlib."""
     data = None
     headers = {"Accept": "application/json"}
+    token = (auth_token if auth_token is not None else os.environ.get("RELAY_AUTH_TOKEN", "")).strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -32,7 +36,7 @@ def _http_json(url, method="GET", payload=None, timeout=10.0):
         return json.loads(raw) if raw else {}
 
 
-def request_approval(base_url, action, details="", session_id="", timeout=10.0):
+def request_approval(base_url, action, details="", session_id="", timeout=10.0, auth_token=None):
     """Creates a pending approval request on the relay server and returns its metadata."""
     url = f"{base_url.rstrip('/')}/api/approvals/request"
     return _http_json(
@@ -44,13 +48,14 @@ def request_approval(base_url, action, details="", session_id="", timeout=10.0):
             "session_id": session_id,
         },
         timeout=timeout,
+        auth_token=auth_token,
     )
 
 
-def get_approval_status(base_url, request_id, timeout=10.0):
+def get_approval_status(base_url, request_id, timeout=10.0, auth_token=None):
     """Fetches the current status of an approval request from the relay server."""
     url = f"{base_url.rstrip('/')}/api/approvals/status/{request_id}"
-    return _http_json(url, method="GET", timeout=timeout)
+    return _http_json(url, method="GET", timeout=timeout, auth_token=auth_token)
 
 
 def wait_for_approval(
@@ -60,6 +65,7 @@ def wait_for_approval(
     session_id="",
     timeout_seconds=300.0,
     poll_interval=2.0,
+    auth_token=None,
 ):
     """
     Submits an approval request and polls until approved, declined, or timed out.
@@ -70,6 +76,7 @@ def wait_for_approval(
         action=action,
         details=details,
         session_id=session_id,
+        auth_token=auth_token,
     )
     request_id = created.get("request_id")
     if not request_id:
@@ -82,7 +89,7 @@ def wait_for_approval(
 
     deadline = time.monotonic() + max(0.1, float(timeout_seconds))
     while True:
-        status_data = get_approval_status(base_url, request_id)
+        status_data = get_approval_status(base_url, request_id, auth_token=auth_token)
         status = str(status_data.get("status", "pending")).lower()
         if status == "approved":
             print(f"[permission_gate] Request {request_id} APPROVED.", flush=True)
@@ -125,6 +132,11 @@ def main(argv=None):
         default=2.0,
         help="Polling interval in seconds (default: 2).",
     )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="Optional Bearer token for relay authentication (defaults to RELAY_AUTH_TOKEN env var).",
+    )
     args = parser.parse_args(argv)
 
     base_url = f"http://{args.host}:{args.port}"
@@ -136,6 +148,7 @@ def main(argv=None):
             session_id=args.session_id,
             timeout_seconds=args.timeout,
             poll_interval=args.poll_interval,
+            auth_token=args.token,
         )
         return 0 if approved else 1
     except (urllib.error.URLError, RuntimeError, OSError) as exc:

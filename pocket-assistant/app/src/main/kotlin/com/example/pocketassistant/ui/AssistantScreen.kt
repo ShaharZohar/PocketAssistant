@@ -69,6 +69,7 @@ fun AssistantScreen(
     val isProcessing by viewModel.isProcessing.collectAsState()
     val thinkingStatus by viewModel.thinkingStatus.collectAsState()
     val hostIp by viewModel.hostIp.collectAsState()
+    val relayAuthToken by viewModel.relayAuthToken.collectAsState()
     val currentMode by viewModel.mode.collectAsState()
     val claudeConfig by viewModel.claudeConfig.collectAsState()
     val selectedOllamaModel by viewModel.selectedOllamaModel.collectAsState()
@@ -506,6 +507,7 @@ fun AssistantScreen(
     if (showSettingsDialog) {
         AppSettingsDialog(
             currentIp = hostIp,
+            currentAuthToken = relayAuthToken,
             assistantName = assistantName,
             assistantPersona = assistantPersona,
             voiceManager = voiceManager,
@@ -515,6 +517,7 @@ fun AssistantScreen(
             onSelectModel = { viewModel.setOllamaModel(it) },
             onSyncModels = { viewModel.syncOllamaModels() },
             onSaveIdentity = { name, persona -> viewModel.updateAssistantIdentity(name, persona) },
+            onSaveAuthToken = { viewModel.setRelayAuthToken(it) },
             onDismiss = { showSettingsDialog = false },
             onSaveIp = { viewModel.setHostIp(it) }
         )
