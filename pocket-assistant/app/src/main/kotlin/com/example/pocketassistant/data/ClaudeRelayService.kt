@@ -259,6 +259,7 @@ data class ApprovalDecisionResponse(
 
 class ClaudeRelayService {
 
+
     @Volatile
     var authToken: String = ""
 
@@ -370,7 +371,29 @@ class ClaudeRelayService {
     }
 
     /**
+     * Fetches embeddings for a list of texts from the host relay server.
+     */
+    suspend fun fetchEmbeddings(
+        hostIp: String,
+        texts: List<String>,
+        model: String? = null,
+        port: Int = 8765
+    ): Result<List<List<Float>>> {
+        return runCatching {
+            val url = "http://$hostIp:$port/api/embeddings"
+            val response: String = client.post(url) {
+                applyAuth()
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("texts" to texts, "model" to model))
+            }.body()
+            // Assuming the response is a JSON list of lists
+            jsonParser.decodeFromString<List<List<Float>>>(response)
+        }
+    }
+
+    /**
      * Closes the active session on the host, wiping scratch files and closing the laptop terminal.
+
      */
     suspend fun closeSession(
         hostIp: String,
