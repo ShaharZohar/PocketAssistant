@@ -145,7 +145,7 @@ class TestClaudeRelayServer(unittest.TestCase):
         self.assertIn("-p", cmd)
         self.assertIn("Analyze architecture", cmd)
         self.assertIn("--model", cmd)
-        self.assertIn("gemma4:31b", cmd)
+        self.assertIn(claude_relay_server.DEFAULT_LOCAL_OLLAMA_MODEL, cmd)
         self.assertIn("--permission-mode", cmd)
         self.assertIn("planOnly", cmd)
         self.assertNotIn("--dangerously-skip-permissions", cmd)
@@ -459,10 +459,184 @@ class TestClaudeRelayServer(unittest.TestCase):
     def test_build_claude_command_maps_local_ollama_models(self):
         cmd_gemma = claude_relay_server.build_claude_command("hello", {"model": "gemma4:31b"})
         self.assertIn("gemma4:31b", cmd_gemma)
+        self.assertIn("--max-turns", cmd_gemma)
 
         cmd_legacy = claude_relay_server.build_claude_command("hello", {"model": "claude-3-7-sonnet-20250219"})
-        self.assertIn("gemma4:31b", cmd_legacy)
+        self.assertIn(claude_relay_server.DEFAULT_LOCAL_OLLAMA_MODEL, cmd_legacy)
         self.assertNotIn("claude-3-7-sonnet-20250219", cmd_legacy)
+
+    def test_resolve_max_turns_and_clamping(self):
+        self.assertEqual(
+            claude_relay_server.resolve_max_turns(base_env={}),
+            claude_relay_server.DEFAULT_CLAUDE_MAX_TURNS,
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_max_turns(base_env={"CLAUDE_CODE_MAX_TURNS": "16"}),
+            16,
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_max_turns(
+                data={"max_turns": 6},
+                base_env={"CLAUDE_CODE_MAX_TURNS": "16"},
+            ),
+            6,
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_max_turns(data={"max_turns": 999}, base_env={}),
+            claude_relay_server.MAX_CLAUDE_MAX_TURNS,
+        )
+        for bad in (None, "", "abc", 0, -5, True, False, 2.5):
+            self.assertEqual(
+                claude_relay_server.resolve_max_turns(data={"max_turns": bad}, base_env={}),
+                claude_relay_server.DEFAULT_CLAUDE_MAX_TURNS,
+            )
+
+    def test_should_continue_session_skips_after_timeout(self):
+        sid = "test_timeout_guard_session"
+        try:
+            claude_relay_server.clear_session_exit_code(sid)
+            self.assertFalse(claude_relay_server.should_continue_session(sid, False))
+            self.assertTrue(claude_relay_server.should_continue_session(sid, True))
+
+            claude_relay_server.record_session_exit_code(sid, 0)
+            self.assertTrue(claude_relay_server.should_continue_session(sid, True))
+
+            for code in (143, -15, 137, -9):
+                claude_relay_server.record_session_exit_code(sid, code)
+                self.assertFalse(
+                    claude_relay_server.should_continue_session(sid, True),
+                    f"Expected continue=False after exit code {code}",
+                )
+
+            claude_relay_server.clear_session_exit_code(sid)
+            self.assertTrue(claude_relay_server.should_continue_session(sid, True))
+        finally:
+            claude_relay_server.clear_session_exit_code(sid)
+
+    def test_resolve_effort_level_and_command_flag(self):
+        self.assertEqual(
+            claude_relay_server.resolve_effort_level(base_env={}),
+            claude_relay_server.DEFAULT_CLAUDE_EFFORT,
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_effort_level(base_env={"CLAUDE_CODE_EFFORT": " Medium "}),
+            "medium",
+        )
+        self.assertEqual(
+            claude_relay_server.resolve_effort_level(
+                data={"effort": "HIGH"},
+                base_env={"CLAUDE_CODE_EFFORT": "low"},
+            ),
+            "high",
+        )
+        for bad in (None, "", "ultra", 123, True):
+            self.assertEqual(
+                claude_relay_server.resolve_effort_level(
+                    data={"effort": bad},
+                    base_env={"CLAUDE_CODE_EFFORT": "medium"},
+                ),
+                "medium",
+            )
+            self.assertEqual(
+                claude_relay_server.resolve_effort_level(
+                    data={"effort": bad},
+                    base_env={"CLAUDE_CODE_EFFORT": "invalid"},
+                ),
+                claude_relay_server.DEFAULT_CLAUDE_EFFORT,
+            )
+
+        cmd = claude_relay_server.build_claude_command("hello", {"model": "gemma4:31b"})
+        self.assertIn("--effort", cmd)
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "low")
+        sys_prompt = cmd[cmd.index("--append-system-prompt") + 1]
+        self.assertIn("ls -R", sys_prompt)
+
+    def test_should_watchdog_terminate_inactivity_and_ceiling(self):
+        # Active task past idle_timeout from start_ts, but recent activity -> should NOT terminate
+        self.assertEqual(
+            claude_relay_server.should_watchdog_terminate(
+                now=700.0, start_ts=0.0, last_activity_ts=650.0, idle_timeout_secs=600, max_total_secs=1800
+            ),
+            (False, ""),
+        )
+        # Idle task past idle_timeout -> terminate with "idle"
+        self.assertEqual(
+            claude_relay_server.should_watchdog_terminate(
+                now=700.0, start_ts=0.0, last_activity_ts=50.0, idle_timeout_secs=600, max_total_secs=1800
+            ),
+            (True, "idle"),
+        )
+        # Active task past absolute max_total_secs -> terminate with "max_total"
+        self.assertEqual(
+            claude_relay_server.should_watchdog_terminate(
+                now=1850.0, start_ts=0.0, last_activity_ts=1840.0, idle_timeout_secs=600, max_total_secs=1800
+            ),
+            (True, "max_total"),
+        )
+
+    def test_build_claude_env_default_and_inheritance(self):
+        env = claude_relay_server.build_claude_env(base_env={})
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:11434")
+        self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "ollama")
+        self.assertEqual(env["ANTHROPIC_API_KEY"], "")
+        self.assertEqual(
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"],
+            str(claude_relay_server.DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS),
+        )
+
+        inherited = claude_relay_server.build_claude_env(
+            base_env={"CLAUDE_CODE_MAX_OUTPUT_TOKENS": " 40960 "}
+        )
+        self.assertEqual(inherited["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "40960")
+
+    def test_build_claude_env_request_override_and_clamping(self):
+        overridden = claude_relay_server.build_claude_env(
+            data={"max_output_tokens": 16384},
+            base_env={"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "40960"},
+        )
+        self.assertEqual(overridden["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "16384")
+
+        str_override = claude_relay_server.build_claude_env(
+            data={"max_output_tokens": "24576"},
+            base_env={},
+        )
+        self.assertEqual(str_override["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "24576")
+
+        too_low = claude_relay_server.build_claude_env(
+            data={"max_output_tokens": 256},
+            base_env={},
+        )
+        self.assertEqual(
+            too_low["CLAUDE_CODE_MAX_OUTPUT_TOKENS"],
+            str(claude_relay_server.MIN_CLAUDE_MAX_OUTPUT_TOKENS),
+        )
+
+        too_high = claude_relay_server.build_claude_env(
+            data={"max_output_tokens": 999999},
+            base_env={},
+        )
+        self.assertEqual(
+            too_high["CLAUDE_CODE_MAX_OUTPUT_TOKENS"],
+            str(claude_relay_server.MAX_CLAUDE_MAX_OUTPUT_TOKENS),
+        )
+
+    def test_build_claude_env_ignores_invalid_values(self):
+        for bad_val in (None, "", "invalid", -1024, 0, True, False, 3.14):
+            env = claude_relay_server.build_claude_env(
+                data={"max_output_tokens": bad_val},
+                base_env={"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "40960"},
+            )
+            self.assertEqual(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "40960", f"Failed for {bad_val!r}")
+
+            env_default = claude_relay_server.build_claude_env(
+                data={"max_output_tokens": bad_val},
+                base_env={"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "not-a-number"},
+            )
+            self.assertEqual(
+                env_default["CLAUDE_CODE_MAX_OUTPUT_TOKENS"],
+                str(claude_relay_server.DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS),
+                f"Failed fallback for {bad_val!r}",
+            )
 
 if __name__ == '__main__':
     unittest.main()

@@ -392,6 +392,8 @@ end tell'''
 def cleanup_session(session_id: str):
     """Closes laptop terminal and removes the scratch folder for the session."""
     clean_id = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(session_id or 'default'))
+    clear_session_exit_code(session_id)
+    clear_session_exit_code(clean_id)
     close_laptop_terminal(clean_id)
     session_dir = os.path.join(SESSIONS_SCRATCH_DIR, clean_id)
     if os.path.exists(session_dir):
@@ -704,6 +706,128 @@ def get_claude_controller_options():
     }
 
 
+DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS = 32000
+MIN_CLAUDE_MAX_OUTPUT_TOKENS = 1024
+MAX_CLAUDE_MAX_OUTPUT_TOKENS = 128000
+
+DEFAULT_CLAUDE_MAX_TURNS = 10
+MIN_CLAUDE_MAX_TURNS = 1
+MAX_CLAUDE_MAX_TURNS = 50
+DEFAULT_CLAUDE_EFFORT = "low"
+VALID_CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+TIMEOUT_EXIT_CODES = frozenset({143, -15, 137, -9})
+DEFAULT_LOCAL_OLLAMA_MODEL = os.environ.get('CLAUDE_DEFAULT_OLLAMA_MODEL', 'qwen2.5:7b').strip() or 'qwen2.5:7b'
+
+SESSION_LAST_EXIT_CODES: dict[str, int] = {}
+SESSION_EXIT_LOCK = threading.Lock()
+
+
+def record_session_exit_code(session_id: str, exit_code: int) -> None:
+    """Records the most recent exit code for a Claude session."""
+    with SESSION_EXIT_LOCK:
+        SESSION_LAST_EXIT_CODES[str(session_id or 'default')] = exit_code
+
+
+def clear_session_exit_code(session_id: str) -> None:
+    """Clears the recorded exit code for a Claude session."""
+    with SESSION_EXIT_LOCK:
+        SESSION_LAST_EXIT_CODES.pop(str(session_id or 'default'), None)
+
+
+def should_continue_session(session_id: str, requested_continue: bool) -> bool:
+    """Returns False if continuation wasn't requested or if the prior turn timed out/was killed."""
+    if not requested_continue:
+        return False
+    with SESSION_EXIT_LOCK:
+        last_code = SESSION_LAST_EXIT_CODES.get(str(session_id or 'default'))
+    return last_code is None or last_code not in TIMEOUT_EXIT_CODES
+
+
+def resolve_max_turns(data: dict | None = None, base_env: dict[str, str] | None = None) -> int:
+    """Resolves max agentic turns: request override -> host env -> safe default, clamped to [1, 50]."""
+    req_turns = _parse_positive_int(data.get("max_turns")) if isinstance(data, dict) else None
+    env_source = base_env if base_env is not None else os.environ
+    env_turns = _parse_positive_int(env_source.get("CLAUDE_CODE_MAX_TURNS"))
+    resolved = req_turns if req_turns is not None else (
+        env_turns if env_turns is not None else DEFAULT_CLAUDE_MAX_TURNS
+    )
+    return max(MIN_CLAUDE_MAX_TURNS, min(resolved, MAX_CLAUDE_MAX_TURNS))
+
+
+def resolve_effort_level(data: dict | None = None, base_env: dict[str, str] | None = None) -> str:
+    """Resolves Claude CLI --effort level: request override -> host env -> 'low'."""
+    if isinstance(data, dict):
+        req_effort = data.get("effort")
+        if isinstance(req_effort, str):
+            norm = req_effort.strip().lower()
+            if norm in VALID_CLAUDE_EFFORTS:
+                return norm
+    env_source = base_env if base_env is not None else os.environ
+    env_effort = env_source.get("CLAUDE_CODE_EFFORT")
+    if isinstance(env_effort, str):
+        norm = env_effort.strip().lower()
+        if norm in VALID_CLAUDE_EFFORTS:
+            return norm
+    return DEFAULT_CLAUDE_EFFORT
+
+
+def should_watchdog_terminate(
+    now: float,
+    start_ts: float,
+    last_activity_ts: float,
+    idle_timeout_secs: int,
+    max_total_secs: int,
+) -> tuple[bool, str]:
+    """Returns (True, reason) if the task exceeded idle timeout or max total duration."""
+    if now - last_activity_ts > idle_timeout_secs:
+        return True, "idle"
+    if now - start_ts > max_total_secs:
+        return True, "max_total"
+    return False, ""
+
+
+def _parse_positive_int(value) -> int | None:
+    """Parses a positive integer from an int or numeric string, rejecting booleans and floats."""
+    if isinstance(value, bool) or isinstance(value, float) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str):
+        try:
+            parsed = int(value.strip())
+            return parsed if parsed > 0 else None
+        except ValueError:
+            return None
+    return None
+
+
+def build_claude_env(data: dict | None = None, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Builds the subprocess environment for Claude Code CLI routed through local Ollama."""
+    env = dict(base_env) if base_env is not None else os.environ.copy()
+    home_dir = os.path.expanduser("~")
+    user_local_bin = os.path.join(home_dir, ".local", "bin")
+
+    # Point Claude Code directly to Ollama's Anthropic-compatible API (:11434)
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:11434"
+    env["ANTHROPIC_AUTH_TOKEN"] = "ollama"
+    env["ANTHROPIC_API_KEY"] = ""
+    env["NO_PROXY"] = "*"
+    env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
+
+    # Configure CLAUDE_CODE_MAX_OUTPUT_TOKENS: request override -> host env -> safe local default
+    req_tokens = _parse_positive_int(data.get("max_output_tokens")) if isinstance(data, dict) else None
+    env_tokens = _parse_positive_int(env.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"))
+    resolved_tokens = req_tokens if req_tokens is not None else (
+        env_tokens if env_tokens is not None else DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS
+    )
+    clamped_tokens = max(MIN_CLAUDE_MAX_OUTPUT_TOKENS, min(resolved_tokens, MAX_CLAUDE_MAX_OUTPUT_TOKENS))
+    env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(clamped_tokens)
+
+    if RELAY_AUTH_TOKEN:
+        env["RELAY_AUTH_TOKEN"] = RELAY_AUTH_TOKEN
+    return env
+
+
 def build_claude_command(prompt, data=None, workspace=None):
     """Builds the full Claude CLI command arguments list from controller options."""
     data = data or {}
@@ -719,6 +843,7 @@ def build_claude_command(prompt, data=None, workspace=None):
         f"You behave like the standard CLI Claude Code tool. "
         f"When given a request, immediately investigate, plan, and implement the solution directly from scratch for the prompt. "
         f"Do NOT review git status, diffs, git history, or staging files, and do NOT inspect or reference the PocketAssistant project or existing repo architecture unless specifically instructed by the user in the prompt. "
+        f"For speed and context efficiency, NEVER run recursive 'ls -R' on the repository root or dump huge files (>300 lines) whole; use 'find -maxdepth 2' (excluding .git, .venv, build, .gradle, node_modules), 'grep', and targeted line-range reads instead. "
         f"You have full permission to create, open, read, edit, delete, and organize files strictly within '{ws}'."
     )
     append_prompt = data.get('append_system_prompt')
@@ -728,12 +853,12 @@ def build_claude_command(prompt, data=None, workspace=None):
     cmd = [claude_bin, '-p', prompt]
 
     # Model option: pass local Ollama models (e.g. gemma4:31b, qwen2.5:7b) directly;
-    # map legacy Anthropic model IDs to gemma4:31b for local Ollama execution.
+    # map legacy Anthropic model IDs to the fast local Ollama default (qwen2.5:7b).
     model = data.get('model')
     if model:
         model_str = str(model).strip()
         if model_str.lower().startswith('claude-') or model_str.lower() in ('sonnet', 'opus', 'haiku'):
-            model_str = 'gemma4:31b'
+            model_str = DEFAULT_LOCAL_OLLAMA_MODEL
         cmd.extend(['--model', model_str])
 
     # Permission mode & Dangerously Skip Permissions
@@ -764,8 +889,12 @@ def build_claude_command(prompt, data=None, workspace=None):
     if resume_id:
         cmd.extend(['--resume', str(resume_id)])
 
-    # Output formatting and verbosity
+    # Output formatting, effort level, turn budget, and verbosity
+    max_turns = resolve_max_turns(data)
+    effort_level = resolve_effort_level(data)
     cmd.extend([
+        '--effort', effort_level,
+        '--max-turns', str(max_turns),
         '--output-format', 'stream-json',
         '--include-partial-messages',
         '--forward-subagent-text',
@@ -1744,21 +1873,19 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
             else:
                 workspace = session_dir
 
+            # Auto-skip -c if the previous turn in this session timed out / was killed,
+            # so follow-up prompts don't hang re-prefilling a poisoned/bloated context.
+            requested_continue = bool(data.get('continue_session'))
+            effective_continue = should_continue_session(session_id, requested_continue)
+            effective_data = data
+            if requested_continue and not effective_continue:
+                effective_data = dict(data)
+                effective_data['continue_session'] = False
+                print(f"[Claude Relay] Skipping -c for session '{session_id}' because previous turn timed out.")
+
             # Determine command and setup local Ollama environment for Claude Code
-            home_dir = os.path.expanduser("~")
-            user_local_bin = os.path.join(home_dir, ".local", "bin")
-
-            cmd = build_claude_command(prompt, data=data, workspace=workspace)
-
-            env = os.environ.copy()
-            # Point Claude Code directly to Ollama's Anthropic-compatible API (:11434)
-            env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:11434"
-            env["ANTHROPIC_AUTH_TOKEN"] = "ollama"
-            env["ANTHROPIC_API_KEY"] = ""
-            env["NO_PROXY"] = "*"
-            env["PATH"] = f"{user_local_bin}:{env.get('PATH', '')}"
-            if RELAY_AUTH_TOKEN:
-                env["RELAY_AUTH_TOKEN"] = RELAY_AUTH_TOKEN
+            cmd = build_claude_command(prompt, data=effective_data, workspace=workspace)
+            env = build_claude_env(data=effective_data)
 
             print(f"[Claude Relay] Starting task: {prompt[:80]} (workspace: {workspace}, session: {session_id})")
 
@@ -1903,18 +2030,32 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
                 hb_thread.start()
 
-                # Anti-Hang Watchdog Thread (customizable timeout: 30s to 1800s, default 300s)
-                raw_timeout = data.get('timeout_seconds', 300)
+                # Anti-Hang Inactivity Watchdog Thread (idle timeout: 30s to 3600s, default 600s;
+                # resets whenever Claude emits tool/token output, with an absolute upper ceiling).
+                raw_timeout = data.get('timeout_seconds', 600)
                 try:
-                    WATCHDOG_TIMEOUT_SECS = max(30, min(int(raw_timeout), 1800))
+                    WATCHDOG_TIMEOUT_SECS = max(30, min(int(raw_timeout), 3600))
                 except Exception:
-                    WATCHDOG_TIMEOUT_SECS = 300
+                    WATCHDOG_TIMEOUT_SECS = 600
+                MAX_TOTAL_TASK_SECS = min(max(WATCHDOG_TIMEOUT_SECS * 3, 1800), 3600)
+                last_activity_ts = [time.time()]
+
                 def watchdog_loop():
                     start_t = time.time()
                     while not client_disconnected.is_set() and process.poll() is None:
                         time.sleep(2)
-                        if time.time() - start_t > WATCHDOG_TIMEOUT_SECS:
-                            print(f"[Claude Relay] Watchdog: Task timed out after {WATCHDOG_TIMEOUT_SECS}s. Terminating.")
+                        expired, reason = should_watchdog_terminate(
+                            time.time(),
+                            start_t,
+                            last_activity_ts[0],
+                            WATCHDOG_TIMEOUT_SECS,
+                            MAX_TOTAL_TASK_SECS,
+                        )
+                        if expired:
+                            if reason == "idle":
+                                print(f"[Claude Relay] Watchdog: Task idle for >{WATCHDOG_TIMEOUT_SECS}s. Terminating.")
+                            else:
+                                print(f"[Claude Relay] Watchdog: Task exceeded max total duration ({MAX_TOTAL_TASK_SECS}s). Terminating.")
                             try:
                                 process.terminate()
                                 time.sleep(1)
@@ -1936,6 +2077,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                         break
                     if not line:
                         break
+                    last_activity_ts[0] = time.time()
 
                     # Parse stream-json output
                     evt_obj = None
@@ -2116,6 +2258,7 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
 
                 process.wait()
                 exit_code = process.returncode if process.returncode is not None else 0
+                record_session_exit_code(session_id, exit_code)
                 outcome_summary = (final_result_summary or last_assistant_text or accumulated_stdout).strip()
                 if not outcome_summary:
                     tools_preview = "\n".join(f"• {t}" for t in executed_tools[-8:])

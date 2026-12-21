@@ -54,6 +54,7 @@ if [ "$OPTION" = "2" ]; then
     
     export ANTHROPIC_BASE_URL="http://localhost:$PORT"
     export ANTHROPIC_API_KEY="local-ollama"
+    export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-32000}"
     
     if command -v claude >/dev/null 2>&1; then
         claude "$@"

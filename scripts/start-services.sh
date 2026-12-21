@@ -24,8 +24,8 @@ if curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     echo -e "${GREEN}✓ Ollama is already running.${NC}"
 else
     if command -v ollama >/dev/null 2>&1; then
-        echo "Starting Ollama (OLLAMA_HOST=0.0.0.0:11434)..."
-        nohup env OLLAMA_HOST=0.0.0.0:11434 ollama serve >/tmp/pocketassistant_ollama.log 2>&1 &
+        echo "Starting Ollama (OLLAMA_HOST=0.0.0.0:11434, OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-65536})..."
+        nohup env OLLAMA_HOST=0.0.0.0:11434 OLLAMA_CONTEXT_LENGTH="${OLLAMA_CONTEXT_LENGTH:-65536}" ollama serve >/tmp/pocketassistant_ollama.log 2>&1 &
         sleep 2
         if curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
             echo -e "${GREEN}✓ Ollama started (log: /tmp/pocketassistant_ollama.log).${NC}"
@@ -82,6 +82,7 @@ else
     fi
 
     echo "Starting Relay Server on :8765 using $PYTHON_BIN..."
+    export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-32000}"
     nohup "$PYTHON_BIN" "$REPO_DIR/scripts/claude_relay_server.py" >/tmp/pocketassistant_relay.log 2>&1 &
     sleep 2
     if curl -sf http://127.0.0.1:8765/health >/dev/null 2>&1; then
