@@ -529,6 +529,66 @@ def is_ollama_online():
     except Exception:
         return False
 
+SERVER_START_TIME = time.time()
+
+
+def get_system_metrics(server_start_time: float = SERVER_START_TIME) -> dict:
+    """Collects lightweight macOS CPU, RAM, Ollama VRAM, and relay uptime telemetry."""
+    try:
+        cpu_count = os.cpu_count() or 1
+        cpu_usage = max(0.0, min((os.getloadavg()[0] / cpu_count) * 100.0, 100.0))
+    except Exception:
+        cpu_usage = 0.0
+
+    ram_total_gb = 0.0
+    try:
+        res = subprocess.run(['sysctl', '-n', 'hw.memsize'], capture_output=True, text=True, timeout=1.5)
+        if res.returncode == 0 and res.stdout.strip().isdigit():
+            ram_total_gb = int(res.stdout.strip()) / (1024 ** 3)
+    except Exception:
+        pass
+
+    ram_used_gb = 0.0
+    try:
+        res = subprocess.run(['vm_stat'], capture_output=True, text=True, timeout=1.5)
+        if res.returncode == 0:
+            out = res.stdout
+            ps_match = re.search(r'page size of (\d+) bytes', out)
+            page_size = int(ps_match.group(1)) if ps_match else 16384
+            active = int(m.group(1)) if (m := re.search(r'Pages active:\s+(\d+)', out)) else 0
+            wired = int(m.group(1)) if (m := re.search(r'Pages wired down:\s+(\d+)', out)) else 0
+            compressed = int(m.group(1)) if (m := re.search(r'Pages occupied by compressor:\s+(\d+)', out)) else 0
+            ram_used_gb = ((active + wired + compressed) * page_size) / (1024 ** 3)
+    except Exception:
+        pass
+
+    ram_usage = max(0.0, min((ram_used_gb / ram_total_gb) * 100.0, 100.0)) if ram_total_gb > 0 else 0.0
+
+    vram_total_gb = ram_total_gb * 0.75 if ram_total_gb > 0 else 0.0
+    vram_used_gb = 0.0
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:11434/api/ps', timeout=1.5) as resp:
+            ps_data = json.loads(resp.read().decode('utf-8'))
+            models = ps_data.get('models', []) if isinstance(ps_data, dict) else []
+            vram_used_gb = sum(int(m.get('size_vram', 0) or 0) for m in models if isinstance(m, dict)) / (1024 ** 3)
+    except Exception:
+        pass
+
+    vram_usage = max(0.0, min((vram_used_gb / vram_total_gb) * 100.0, 100.0)) if vram_total_gb > 0 else 0.0
+    uptime_seconds = max(0, int(time.time() - server_start_time))
+
+    return {
+        "cpu_usage": round(cpu_usage, 2),
+        "ram_usage": round(ram_usage, 2),
+        "ram_total_gb": round(ram_total_gb, 2),
+        "ram_used_gb": round(ram_used_gb, 2),
+        "vram_usage": round(vram_usage, 2),
+        "vram_total_gb": round(vram_total_gb, 2),
+        "vram_used_gb": round(vram_used_gb, 2),
+        "uptime_seconds": uptime_seconds,
+    }
+
+
 def get_system_process_info():
     """Builds comprehensive live system processes, agent nodes, and connection topology."""
     with TASK_LOCK:
@@ -544,6 +604,7 @@ def get_system_process_info():
 
     return {
         "status": "online",
+        "metrics": get_system_metrics(),
         "active_task": {
             "is_running": is_running,
             "prompt": prompt,

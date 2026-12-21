@@ -205,8 +205,21 @@ data class WorkspaceInfo(
 )
 
 @Serializable
+data class SystemMetrics(
+    val cpu_usage: Float = 0f,
+    val ram_usage: Float = 0f,
+    val ram_total_gb: Float = 0f,
+    val ram_used_gb: Float = 0f,
+    val vram_usage: Float = 0f,
+    val vram_total_gb: Float = 0f,
+    val vram_used_gb: Float = 0f,
+    val uptime_seconds: Long = 0
+)
+
+@Serializable
 data class SystemProcessesResponse(
     val status: String = "unknown",
+    val metrics: SystemMetrics? = null,
     val active_task: ActiveTaskInfo = ActiveTaskInfo(),
     val workspace: WorkspaceInfo = WorkspaceInfo(),
     val processes: List<ProcessItem> = emptyList(),

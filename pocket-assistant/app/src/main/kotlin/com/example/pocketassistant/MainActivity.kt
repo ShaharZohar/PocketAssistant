@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,6 +43,7 @@ import com.example.pocketassistant.ui.AssistantScreen
 import com.example.pocketassistant.ui.AssistantViewModel
 import com.example.pocketassistant.ui.AvatarScreen
 import com.example.pocketassistant.ui.ChatSessionsScreen
+import com.example.pocketassistant.ui.SystemStatsScreen
 import com.example.pocketassistant.ui.theme.PocketAssistantTheme
 import com.example.pocketassistant.voice.VoiceManager
 import kotlinx.coroutines.delay
@@ -85,7 +87,18 @@ class MainActivity : ComponentActivity() {
                 val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                 var selectedTab by remember { mutableStateOf(1) }
                 val continuousMode by voiceManager.isContinuousMode.collectAsState()
+                val systemProcesses by viewModel.systemProcesses.collectAsState()
                 val coroutineScope = rememberCoroutineScope()
+
+                // Auto-refresh host telemetry while viewing the Stats tab
+                LaunchedEffect(selectedTab) {
+                    if (selectedTab == 4) {
+                        while (true) {
+                            viewModel.fetchSystemProcesses()
+                            delay(5000L)
+                        }
+                    }
+                }
 
                 // Speech completion listener: only restarts listening if continuous mode is enabled
                 // AND the last message was a voice input (replying to a voice message).
@@ -233,6 +246,34 @@ class MainActivity : ComponentActivity() {
                                             indicatorColor = Color(0x2E00E5FF)
                                         )
                                     )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 4,
+                                        onClick = {
+                                            selectedTab = 4
+                                            viewModel.fetchSystemProcesses()
+                                        },
+                                        icon = {
+                                            Icon(
+                                                Icons.Default.Memory,
+                                                contentDescription = "Stats",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                "Stats",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedTab == 4) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = Color(0xFF00FFC2),
+                                            selectedTextColor = Color(0xFF00FFC2),
+                                            unselectedIconColor = Color(0x77FFFFFF),
+                                            unselectedTextColor = Color(0x77FFFFFF),
+                                            indicatorColor = Color(0x2E00FFC2)
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -295,6 +336,10 @@ class MainActivity : ComponentActivity() {
                                         selectedTab = 0
                                     },
                                     isLandscape = false
+                                )
+                                4 -> SystemStatsScreen(
+                                    stats = systemProcesses,
+                                    onRefresh = { viewModel.fetchSystemProcesses() }
                                 )
                             }
                         }

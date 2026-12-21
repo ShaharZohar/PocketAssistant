@@ -11,9 +11,9 @@ A production-grade, multi-agent development environment and mobile AI assistant 
 
 ## 📱 PocketAssistant Screenshots & Demo
 
-| AI Avatar & Voice | Assistant Identity & Settings | Chat Interface |
-| :---: | :---: | :---: |
-| ![Avatar Screen](docs/screenshots/avatar_screen.png) | ![Settings Dialog](docs/screenshots/settings_dialog.png) | ![Chat Screen](docs/screenshots/chat_screen.png) |
+| AI Avatar & Voice | Assistant Identity & Settings | Chat Interface | System Telemetry |
+| :---: | :---: | :---: | :---: |
+| ![Avatar Screen](docs/screenshots/avatar_screen.png) | ![Settings Dialog](docs/screenshots/settings_dialog.png) | ![Chat Screen](docs/screenshots/chat_screen.png) | ![System Telemetry](docs/screenshots/system_telemetry_screen.png) |
 
 | Regular AI Chat (`gemma4:31b`) | Claude Code Controller & `/` Commands | `/status` Shortcut Demo | Claude Code Task Execution |
 | :---: | :---: | :---: | :---: |
@@ -107,7 +107,8 @@ bash scripts/run-claude-ollama.sh qwen2.5:7b
 - `scripts/check-environment.sh` — Environment health-check script.
 - `scripts/run-claude-ollama.sh` — Claude Code launcher supporting hybrid and 100% local modes.
 - `scripts/delegate-ollama.py` — Standalone zero-dependency Python CLI to query local Ollama models.
-- `pocket-assistant/` — **PocketAssistant** Android app (Kotlin / Jetpack Compose) supporting customizable assistant name & persona, voice, AI avatar, split landscape layout, and Tailscale remote connectivity.
+- `scripts/permission_gate.py` & `scripts/claude_permission_hook.py` — Remote mobile Approve/Decline gate and Claude Code `PreToolUse` hook for sensitive Bash commands.
+- `pocket-assistant/` — **PocketAssistant** Android app (Kotlin / Jetpack Compose) supporting customizable assistant name & persona, voice, AI avatar, live System Telemetry (`Stats` tab), remote approval banners, split landscape layout, and Tailscale remote connectivity.
 - `docs/` — Full project documentation ([docs/README.md](docs/README.md)).
 - `package.json` — Convenience scripts for package management and testing.
 

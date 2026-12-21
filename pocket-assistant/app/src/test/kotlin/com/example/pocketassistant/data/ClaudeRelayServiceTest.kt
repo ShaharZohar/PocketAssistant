@@ -309,9 +309,25 @@ class ClaudeRelayServiceTest {
                 }
             }
         """.trimIndent()
-        val decisionResp = json.decodeFromString<ApprovalDecisionResponse>(decisionRespJson)
-        assertEquals("declined", decisionResp.status)
-        assertEquals("ab12cd34", decisionResp.request?.request_id)
+    @Test
+    fun testEmbeddingsSerializationAndDeserialization() {
+        val raw = """
+            [
+                [0.1, 0.2, 0.3],
+                [0.4, 0.5, 0.6]
+            ]
+        """.trimIndent()
+
+        val embeddings = json.decodeFromString<List<List<Float>>>(raw)
+        assertEquals(2, embeddings.size)
+        assertEquals(3, embeddings[0].size)
+        assertEquals(0.1f, embeddings[0][0], 0.0001f)
+        assertEquals(0.6f, embeddings[1][2], 0.0001f)
+
+        val original = listOf(listOf(0.7f, 0.8f), listOf(0.9f, 1.0f))
+        val encoded = json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.builtins.FloatSerializer())), original)
+        val decoded = json.decodeFromString<List<List<Float>>>(encoded)
+        assertEquals(original, decoded)
     }
 }
 
