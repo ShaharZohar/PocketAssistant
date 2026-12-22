@@ -905,7 +905,8 @@ def build_claude_command(prompt, data=None, workspace=None):
         f"When given a request, immediately investigate, plan, and implement the solution directly from scratch for the prompt. "
         f"Do NOT review git status, diffs, git history, or staging files, and do NOT inspect or reference the PocketAssistant project or existing repo architecture unless specifically instructed by the user in the prompt. "
         f"For speed and context efficiency, NEVER run recursive 'ls -R' on the repository root or dump huge files (>300 lines) whole; use 'find -maxdepth 2' (excluding .git, .venv, build, .gradle, node_modules), 'grep', and targeted line-range reads instead. "
-        f"You have full permission to create, open, read, edit, delete, and organize files strictly within '{ws}'."
+        f"You have full permission to create, open, read, edit, delete, and organize files strictly within '{ws}'. "
+        f"SOFTWARE FACTORY AUTO-BOOTSTRAP: Whenever the user asks to start, create, or bootstrap a new Android, KMP, or Web project, ALWAYS automatically invoke rapid-scaffold (`node /Users/shahar/Workspace/Apps/hybrid-workspace/rapid-scaffold/dist/cli.js create <name> --platform <android|kmp|web> ... --yes --json`) instead of manually writing boilerplate, and automatically use snip-vault (`node /Users/shahar/Workspace/Apps/hybrid-workspace/snip-vault/dist/cli.js search|get|add ... --yes --json`) to pull reusable snippets/commands and save the new project's key build/test/run commands."
     )
     append_prompt = data.get('append_system_prompt')
     if append_prompt:
@@ -984,6 +985,75 @@ def _parse_frontmatter_field(md_path: str, field: str) -> str:
     except Exception:
         pass
     return ""
+
+def read_workspace_file(requested_path: str, max_bytes: int = 256_000) -> tuple[int, dict]:
+    """Safely reads a UTF-8 text file strictly inside ALLOWED_WORKSPACE (read-only)."""
+    raw = (requested_path or "").strip()
+    if not raw:
+        return 400, {"error": "Missing 'path' query parameter"}
+
+    workspace_real = os.path.realpath(ALLOWED_WORKSPACE)
+    candidates = []
+    if os.path.isabs(raw):
+        candidates.append(raw)
+    else:
+        cleaned = raw.lstrip("./")
+        candidates.append(os.path.join(workspace_real, cleaned))
+        candidates.append(os.path.join(workspace_real, "pocket-assistant", cleaned))
+        candidates.append(os.path.join(workspace_real, "scripts", cleaned))
+
+    resolved_target = None
+    for cand in candidates:
+        real_cand = os.path.realpath(cand)
+        if (real_cand == workspace_real or real_cand.startswith(workspace_real + os.sep)) and os.path.isfile(real_cand):
+            resolved_target = real_cand
+            break
+
+    # Fallback: match by suffix / basename inside workspace (excluding build/.git/node_modules)
+    if resolved_target is None and not os.path.isabs(raw):
+        needle = raw.lstrip("./").replace("\\", "/")
+        skip_dirs = {".git", "build", ".gradle", "node_modules", "__pycache__", ".idea", "dist"}
+        for root, dirs, files in os.walk(workspace_real):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            for fname in files:
+                full = os.path.join(root, fname)
+                rel = os.path.relpath(full, workspace_real).replace("\\", "/")
+                if rel == needle or rel.endswith("/" + needle) or fname == needle:
+                    real_full = os.path.realpath(full)
+                    if real_full.startswith(workspace_real + os.sep):
+                        resolved_target = real_full
+                        break
+            if resolved_target is not None:
+                break
+
+    if resolved_target is None:
+        return 404, {"error": f"File not found inside workspace: {raw}"}
+
+    if not (resolved_target == workspace_real or resolved_target.startswith(workspace_real + os.sep)):
+        return 403, {"error": "Access denied: path is outside workspace sandbox"}
+
+    try:
+        file_size = os.path.getsize(resolved_target)
+        with open(resolved_target, "rb") as f:
+            raw_bytes = f.read(max_bytes + 1)
+        if b"\x00" in raw_bytes[:8192]:
+            return 415, {"error": "Binary file cannot be opened in text reader"}
+        truncated = len(raw_bytes) > max_bytes
+        if truncated:
+            raw_bytes = raw_bytes[:max_bytes]
+        text = raw_bytes.decode("utf-8", errors="replace")
+        rel_path = os.path.relpath(resolved_target, workspace_real).replace("\\", "/")
+        return 200, {
+            "path": resolved_target,
+            "relative_path": rel_path,
+            "content": text,
+            "size_bytes": file_size,
+            "line_count": len(text.splitlines()),
+            "truncated": truncated,
+        }
+    except Exception as e:
+        return 500, {"error": f"Failed to read file: {e}"}
+
 
 def get_claude_slash_commands():
     """Collects built-in Claude Code slash commands, workspace skills, custom commands, and agents."""
@@ -1142,6 +1212,12 @@ class ClaudeRelayHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json_response(404, {"error": "Approval request not found"})
             else:
                 self._send_json_response(200, entry)
+        elif self.path.startswith('/api/files/read'):
+            parsed_url = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed_url.query)
+            req_path = qs.get('path', [''])[0]
+            status_code, payload = read_workspace_file(req_path)
+            self._send_json_response(status_code, payload)
         elif self.path == '/api/claude/commands':
             info = get_claude_slash_commands()
             body = json.dumps(info).encode('utf-8')

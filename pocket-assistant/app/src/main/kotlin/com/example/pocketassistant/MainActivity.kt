@@ -9,8 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -85,6 +88,9 @@ class MainActivity : ComponentActivity() {
             PocketAssistantTheme {
                 val configuration = LocalConfiguration.current
                 val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val isTablet = configuration.screenWidthDp >= 600
+                val useNavigationRail = isTablet || isLandscape
+                val assistantName by viewModel.assistantName.collectAsState()
                 var selectedTab by remember { mutableStateOf(1) }
                 val continuousMode by voiceManager.isContinuousMode.collectAsState()
                 val systemProcesses by viewModel.systemProcesses.collectAsState()
@@ -125,7 +131,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     containerColor = Color(0xFF0F0C20),
                     bottomBar = {
-                        if (!isLandscape) {
+                        if (!useNavigationRail) {
                             Surface(
                                 color = Color(0xFF090714),
                                 modifier = Modifier.fillMaxWidth()
@@ -174,13 +180,13 @@ class MainActivity : ComponentActivity() {
                                         icon = {
                                             Icon(
                                                 Icons.Default.AutoAwesome,
-                                                contentDescription = viewModel.assistantName.collectAsState().value,
+                                                contentDescription = assistantName,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         label = {
                                             Text(
-                                                viewModel.assistantName.collectAsState().value,
+                                                assistantName,
                                                 fontSize = 11.sp,
                                                 fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
                                             )
@@ -279,50 +285,128 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { innerPadding ->
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (isLandscape) {
-                            if (selectedTab == 3) {
-                                ChatSessionsScreen(
-                                    viewModel = viewModel,
-                                    onSelectSession = { sessionId ->
-                                        viewModel.switchSession(sessionId, voiceManager)
-                                        selectedTab = if (viewModel.mode.value == AssistantMode.CLAUDE_CODE) 2 else 0
-                                    },
-                                    onNewChat = {
-                                        viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)
+                        if (useNavigationRail) {
+                            NavigationRail(
+                                containerColor = Color(0xFF090714),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .width(if (isTablet) 76.dp else 64.dp)
+                            ) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                NavigationRailItem(
+                                    selected = selectedTab == 0,
+                                    onClick = {
                                         selectedTab = 0
+                                        viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
                                     },
-                                    isLandscape = true
+                                    icon = { Icon(Icons.Default.ChatBubble, contentDescription = "Chat", modifier = Modifier.size(20.dp)) },
+                                    label = { Text("Chat", fontSize = 10.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF00E5FF),
+                                        selectedTextColor = Color(0xFF00E5FF),
+                                        unselectedIconColor = Color(0x77FFFFFF),
+                                        unselectedTextColor = Color(0x77FFFFFF),
+                                        indicatorColor = Color(0x2E00E5FF)
+                                    )
                                 )
-                            } else {
-                                // Full-screen Avatar with Chat Peek button in landscape
-                                AvatarScreen(
-                                    viewModel = viewModel,
-                                    voiceManager = voiceManager,
-                                    isLandscape = true
+                                NavigationRailItem(
+                                    selected = selectedTab == 1,
+                                    onClick = {
+                                        selectedTab = 1
+                                        viewModel.ensureModeSession(AssistantMode.OLLAMA_CHAT, voiceManager)
+                                    },
+                                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = assistantName, modifier = Modifier.size(20.dp)) },
+                                    label = { Text("Avatar", fontSize = 10.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF00E5FF),
+                                        selectedTextColor = Color(0xFF00E5FF),
+                                        unselectedIconColor = Color(0x77FFFFFF),
+                                        unselectedTextColor = Color(0x77FFFFFF),
+                                        indicatorColor = Color(0x2E00E5FF)
+                                    )
+                                )
+                                NavigationRailItem(
+                                    selected = selectedTab == 2,
+                                    onClick = {
+                                        selectedTab = 2
+                                        viewModel.ensureModeSession(AssistantMode.CLAUDE_CODE, voiceManager)
+                                    },
+                                    icon = { Icon(Icons.Default.Terminal, contentDescription = "Controller", modifier = Modifier.size(20.dp)) },
+                                    label = { Text("Claude", fontSize = 10.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF00FF7F),
+                                        selectedTextColor = Color(0xFF00FF7F),
+                                        unselectedIconColor = Color(0x77FFFFFF),
+                                        unselectedTextColor = Color(0x77FFFFFF),
+                                        indicatorColor = Color(0x2E00FF7F)
+                                    )
+                                )
+                                NavigationRailItem(
+                                    selected = selectedTab == 3,
+                                    onClick = { selectedTab = 3 },
+                                    icon = { Icon(Icons.Default.Forum, contentDescription = "Sessions", modifier = Modifier.size(20.dp)) },
+                                    label = { Text("Sessions", fontSize = 10.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF00E5FF),
+                                        selectedTextColor = Color(0xFF00E5FF),
+                                        unselectedIconColor = Color(0x77FFFFFF),
+                                        unselectedTextColor = Color(0x77FFFFFF),
+                                        indicatorColor = Color(0x2E00E5FF)
+                                    )
+                                )
+                                NavigationRailItem(
+                                    selected = selectedTab == 4,
+                                    onClick = {
+                                        selectedTab = 4
+                                        viewModel.fetchSystemProcesses()
+                                    },
+                                    icon = { Icon(Icons.Default.Memory, contentDescription = "Stats", modifier = Modifier.size(20.dp)) },
+                                    label = { Text("Stats", fontSize = 10.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF00FFC2),
+                                        selectedTextColor = Color(0xFF00FFC2),
+                                        unselectedIconColor = Color(0x77FFFFFF),
+                                        unselectedTextColor = Color(0x77FFFFFF),
+                                        indicatorColor = Color(0x2E00FFC2)
+                                    )
                                 )
                             }
-                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(1.dp)
+                                    .background(Color(0x1EFFFFFF))
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
                             when (selectedTab) {
                                 0 -> AssistantScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
-                                    isLandscape = false,
+                                    isLandscape = isLandscape,
                                     isControllerMode = false
                                 )
                                 1 -> AvatarScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
-                                    isLandscape = false
+                                    isLandscape = isLandscape
                                 )
                                 2 -> AssistantScreen(
                                     viewModel = viewModel,
                                     voiceManager = voiceManager,
-                                    isLandscape = false,
+                                    isLandscape = isLandscape,
                                     isControllerMode = true
                                 )
                                 3 -> ChatSessionsScreen(
@@ -335,7 +419,7 @@ class MainActivity : ComponentActivity() {
                                         viewModel.createNewSession("New Chat", voiceManager, AssistantMode.OLLAMA_CHAT)
                                         selectedTab = 0
                                     },
-                                    isLandscape = false
+                                    isLandscape = isLandscape
                                 )
                                 4 -> SystemStatsScreen(
                                     stats = systemProcesses,

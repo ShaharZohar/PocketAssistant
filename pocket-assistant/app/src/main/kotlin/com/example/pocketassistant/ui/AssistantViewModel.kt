@@ -86,6 +86,16 @@ data class SubagentStep(
     val description: String = ""
 )
 
+data class FileReaderState(
+    val path: String = "",
+    val relativePath: String = "",
+    val isLoading: Boolean = false,
+    val content: String = "",
+    val lineCount: Int = 0,
+    val truncated: Boolean = false,
+    val error: String? = null
+)
+
 @Serializable
 data class DisplayMessage(
     val sender: String,
@@ -396,6 +406,46 @@ class AssistantViewModel @JvmOverloads constructor(
 
     private val _resolvingApprovalIds = MutableStateFlow<Set<String>>(emptySet())
     val resolvingApprovalIds: StateFlow<Set<String>> = _resolvingApprovalIds.asStateFlow()
+
+    // In-app read-only file text reader state
+    private val _fileReaderState = MutableStateFlow<FileReaderState?>(null)
+    val fileReaderState: StateFlow<FileReaderState?> = _fileReaderState.asStateFlow()
+
+    fun openFileReader(path: String) {
+        val cleanPath = path.trim()
+        if (cleanPath.isEmpty()) return
+        val host = _hostIp.value.trim()
+        _fileReaderState.value = FileReaderState(
+            path = cleanPath,
+            relativePath = cleanPath,
+            isLoading = true
+        )
+        viewModelScope.launch {
+            claudeService.readWorkspaceFile(host, cleanPath)
+                .onSuccess { res ->
+                    _fileReaderState.value = FileReaderState(
+                        path = res.path.ifBlank { cleanPath },
+                        relativePath = res.relative_path.ifBlank { cleanPath },
+                        isLoading = false,
+                        content = res.content,
+                        lineCount = res.line_count,
+                        truncated = res.truncated
+                    )
+                }
+                .onFailure { e ->
+                    _fileReaderState.value = FileReaderState(
+                        path = cleanPath,
+                        relativePath = cleanPath,
+                        isLoading = false,
+                        error = e.message ?: "Unable to read file"
+                    )
+                }
+        }
+    }
+
+    fun closeFileReader() {
+        _fileReaderState.value = null
+    }
 
     // Tracks whether the last message was typed manually or spoken via voice
     private val _lastInputSource = MutableStateFlow(InputSource.MANUAL)

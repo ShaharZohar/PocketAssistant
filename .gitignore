@@ -44,3 +44,15 @@ PocketAssistant.apk
 # Scratch and ephemeral session directories
 scratch/sessions/
 scratch/*.log
+
+# Local software-factory subprojects (excluded from git for now)
+rapid-scaffold/
+snip-vault/
+docs/RAPID_SCAFFOLD.md
+docs/SNIP_VAULT.md
+.agents/rules/software-factory-bootstrap.md
+.agents/skills/scaffold/
+.agents/skills/snip/
+.claude/skills/scaffold/
+.claude/skills/snip/
+.claude/commands/snip.md

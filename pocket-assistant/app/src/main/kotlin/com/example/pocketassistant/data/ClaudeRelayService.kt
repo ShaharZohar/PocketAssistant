@@ -270,7 +270,18 @@ data class ApprovalDecisionResponse(
     val request: ApprovalRequest? = null
 )
 
-class ClaudeRelayService {
+@Serializable
+data class WorkspaceFileContentResponse(
+    val path: String = "",
+    val relative_path: String = "",
+    val content: String = "",
+    val size_bytes: Int = 0,
+    val line_count: Int = 0,
+    val truncated: Boolean = false,
+    val error: String? = null
+)
+
+open class ClaudeRelayService {
 
 
     @Volatile
@@ -373,6 +384,26 @@ class ClaudeRelayService {
     }
 
     /**
+     * Reads a UTF-8 text file inside the host workspace (read-only).
+     */
+    open suspend fun readWorkspaceFile(
+        hostIp: String,
+        path: String,
+        port: Int = 8765
+    ): Result<WorkspaceFileContentResponse> {
+        return runCatching {
+            val encodedPath = java.net.URLEncoder.encode(path, "UTF-8")
+            val url = "http://$hostIp:$port/api/files/read?path=$encodedPath"
+            val response: String = client.get(url) { applyAuth() }.body()
+            val parsed = jsonParser.decodeFromString<WorkspaceFileContentResponse>(response)
+            if (!parsed.error.isNullOrBlank()) {
+                throw IllegalStateException(parsed.error)
+            }
+            parsed
+        }
+    }
+
+    /**
      * Fetches available CLI options and presets for Claude Code controller.
      */
     suspend fun fetchClaudeOptions(hostIp: String, port: Int = 8765): Result<ClaudeOptionsResponse> {
@@ -386,7 +417,7 @@ class ClaudeRelayService {
     /**
      * Fetches embeddings for a list of texts from the host relay server.
      */
-    suspend fun fetchEmbeddings(
+    open suspend fun fetchEmbeddings(
         hostIp: String,
         texts: List<String>,
         model: String? = null,

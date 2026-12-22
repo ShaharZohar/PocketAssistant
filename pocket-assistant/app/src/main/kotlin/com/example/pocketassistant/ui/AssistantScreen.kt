@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -55,7 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pocketassistant.data.ApprovalRequest
+import com.example.pocketassistant.ui.claude.ClaudeFileReaderDialog
+import com.example.pocketassistant.ui.claude.ClaudeMarkdownParser
+import com.example.pocketassistant.ui.claude.ClaudeResponseRenderer
+import com.example.pocketassistant.ui.claude.ClaudeWorkspaceInspectorDialog
+import com.example.pocketassistant.ui.claude.ClaudeWorkspaceInspectorPane
+import com.example.pocketassistant.ui.claude.TouchedFilesInfrastructureCard
+import com.example.pocketassistant.ui.claude.buildSessionContextSnapshot
 import com.example.pocketassistant.voice.VoiceManager
+
+private const val COMPACT_TEXT_SCALE = 0.84f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,12 +94,18 @@ fun AssistantScreen(
     val assistantPersona by viewModel.assistantPersona.collectAsState()
     val pendingApprovals by viewModel.pendingApprovals.collectAsState()
     val resolvingApprovalIds by viewModel.resolvingApprovalIds.collectAsState()
+    val fileReaderState by viewModel.fileReaderState.collectAsState()
 
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
     val spokenText by voiceManager.spokenText.collectAsState()
     val rmsLevel by voiceManager.normalizedRms.collectAsState()
     val continuousMode by voiceManager.isContinuousMode.collectAsState()
+
+    val configuration = LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp
+    val isTablet = screenWidthDp >= 600
+    val isLargeScreen = screenWidthDp >= 840
 
     var textInput by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -96,6 +114,19 @@ fun AssistantScreen(
     var showHealthDialog by remember { mutableStateOf(false) }
     var showProcessGraphDialog by remember { mutableStateOf(false) }
     var showClaudeControllerDialog by remember { mutableStateOf(false) }
+    var showInspectorPane by remember(isLargeScreen) { mutableStateOf(isLargeScreen) }
+    var showInspectorDialog by remember { mutableStateOf(false) }
+
+    val sessionSnapshot = remember(messages) {
+        if (isControllerMode || messages.any { it.sender == "Claude" }) {
+            buildSessionContextSnapshot(messages)
+        } else {
+            null
+        }
+    }
+    val inspectorBadgeCount = (sessionSnapshot?.touchedFiles?.size ?: 0) +
+        (sessionSnapshot?.mermaidDiagrams?.size ?: 0) +
+        (sessionSnapshot?.asciiDiagrams?.size ?: 0)
 
     val listState = rememberLazyListState()
 
@@ -193,6 +224,15 @@ fun AssistantScreen(
             if (isControllerMode) {
                 ClaudeControllerBar(
                     config = claudeConfig,
+                    inspectorActive = if (isLargeScreen) showInspectorPane else showInspectorDialog,
+                    inspectorCount = inspectorBadgeCount,
+                    onToggleInspector = {
+                        if (isLargeScreen) {
+                            showInspectorPane = !showInspectorPane
+                        } else {
+                            showInspectorDialog = true
+                        }
+                    },
                     onOpenController = { showClaudeControllerDialog = true }
                 )
             }
@@ -206,303 +246,340 @@ fun AssistantScreen(
                 )
             }
 
-                // Chat Feed with distinct styling
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = if (isLandscape) 4.dp else 12.dp),
-                    reverseLayout = false
-                ) {
-                    items(messages.filter { it.content.isNotBlank() || it.isExecuting }) { msg ->
-                        MessageBubble(
-                            msg = msg,
-                            onCancel = if (msg.isExecuting) { { viewModel.cancelCurrentTask(voiceManager) } } else null,
-                            onShowGraph = {
-                                viewModel.fetchSystemProcesses()
-                                showProcessGraphDialog = true
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
+            val showSplitInspector = isLargeScreen && isControllerMode && showInspectorPane
 
-                    // Show ThinkingLoaderCard only while waiting for the first token in Ollama Chat mode
-                    val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude"
-                    val hasStreamingReply = messages.lastOrNull()?.let { it.sender != "You" && it.content.isNotBlank() } == true
-                    if (isProcessing && !isClaudeActive && !hasStreamingReply) {
-                        item {
-                            ThinkingLoaderCard(
-                                isTerminal = false,
-                                statusText = thinkingStatus.ifBlank { "✨ $assistantName is thinking..." },
-                                onCancel = { viewModel.cancelCurrentTask(voiceManager) },
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(if (showSplitInspector) 0.64f else 1f)
+                        .fillMaxHeight()
+                ) {
+                    // Chat Feed with distinct styling
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isLandscape || isTablet) 6.dp else 8.dp),
+                        reverseLayout = false
+                    ) {
+                        items(messages.filter { it.content.isNotBlank() || it.isExecuting }) { msg ->
+                            MessageBubble(
+                                msg = msg,
+                                textScale = COMPACT_TEXT_SCALE,
+                                isWideScreen = isTablet,
+                                onOpenFile = { path -> viewModel.openFileReader(path) },
+                                onCancel = if (msg.isExecuting) { { viewModel.cancelCurrentTask(voiceManager) } } else null,
                                 onShowGraph = {
                                     viewModel.fetchSystemProcesses()
                                     showProcessGraphDialog = true
                                 }
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+
+                        // Show ThinkingLoaderCard only while waiting for the first token in Ollama Chat mode
+                        val isClaudeActive = currentMode == AssistantMode.CLAUDE_CODE || messages.lastOrNull()?.sender == "Claude"
+                        val hasStreamingReply = messages.lastOrNull()?.let { it.sender != "You" && it.content.isNotBlank() } == true
+                        if (isProcessing && !isClaudeActive && !hasStreamingReply) {
+                            item {
+                                ThinkingLoaderCard(
+                                    isTerminal = false,
+                                    statusText = thinkingStatus.ifBlank { "✨ $assistantName is thinking..." },
+                                    onCancel = { viewModel.cancelCurrentTask(voiceManager) },
+                                    onShowGraph = {
+                                        viewModel.fetchSystemProcesses()
+                                        showProcessGraphDialog = true
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
                         }
                     }
-                }
 
-                // Speaking Banner (Barge-in: tap to interrupt)
-                AnimatedVisibility(visible = isSpeaking) {
-                    Surface(
-                        color = Color(0x337C4DFF),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { voiceManager.stopSpeaking() }
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Color(0xFF00E5FF))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Assistant speaking • Tap to interrupt (Barge-in)", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-
-                // Live Audio Waveform (responds to live voice volume)
-                AnimatedVisibility(visible = isListening) {
-                    RealtimeAudioWaveform(rmsLevel = rmsLevel)
-                }
-
-                // Bottom Input Bar: Control buttons (Language, Mic, Send/Stop) above, compact text field below
-                Surface(
-                    color = Color(0xD90D0A1C),
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        // Actions Row ABOVE the text input
-                        Row(
+                    // Speaking Banner (Barge-in: tap to interrupt)
+                    AnimatedVisibility(visible = isSpeaking) {
+                        Surface(
+                            color = Color(0x337C4DFF),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable { voiceManager.stopSpeaking() }
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            // Mic and Stop/Send action buttons
                             Row(
+                                modifier = Modifier.padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                // Mic Button
-                                IconButton(
-                                    onClick = {
-                                        if (isListening) {
-                                            voiceManager.finishListeningSession()
-                                        } else {
-                                            voiceManager.startListening()
-                                        }
-                                    },
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = if (isListening) Color(0xFFE53935) else Color(0x33FFFFFF),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Mic,
-                                        contentDescription = "Voice Input",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Icon(Icons.Default.VolumeUp, contentDescription = null, tint = Color(0xFF00E5FF))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Assistant speaking • Tap to interrupt (Barge-in)", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
 
-                                // Action Button: Stop/Pause if processing, Send if ready
-                                if (isProcessing) {
+                    // Live Audio Waveform (responds to live voice volume)
+                    AnimatedVisibility(visible = isListening) {
+                        RealtimeAudioWaveform(rmsLevel = rmsLevel)
+                    }
+
+                    // Bottom Input Bar: Control buttons (Language, Mic, Send/Stop) above, compact text field below
+                    Surface(
+                        color = Color(0xD90D0A1C),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            // Actions Row ABOVE the text input
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Mic and Stop/Send action buttons
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    // Mic Button
                                     IconButton(
-                                        onClick = { viewModel.cancelCurrentTask(voiceManager) },
+                                        onClick = {
+                                            if (isListening) {
+                                                voiceManager.finishListeningSession()
+                                            } else {
+                                                voiceManager.startListening()
+                                            }
+                                        },
                                         colors = IconButtonDefaults.iconButtonColors(
-                                            containerColor = Color(0xFFD32F2F),
+                                            containerColor = if (isListening) Color(0xFFE53935) else Color(0x33FFFFFF),
                                             contentColor = Color.White
                                         ),
                                         modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Stop,
-                                            contentDescription = "Stop Task",
+                                            imageVector = Icons.Default.Mic,
+                                            contentDescription = "Voice Input",
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                } else {
-                                    IconButton(
-                                        onClick = {
-                                            if (textInput.isNotBlank()) {
-                                                if (isControllerMode) {
-                                                    viewModel.setMode(AssistantMode.CLAUDE_CODE)
-                                                } else {
-                                                    viewModel.setMode(AssistantMode.OLLAMA_CHAT)
+
+                                    // Action Button: Stop/Pause if processing, Send if ready
+                                    if (isProcessing) {
+                                        IconButton(
+                                            onClick = { viewModel.cancelCurrentTask(voiceManager) },
+                                            colors = IconButtonDefaults.iconButtonColors(
+                                                containerColor = Color(0xFFD32F2F),
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Stop,
+                                                contentDescription = "Stop Task",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = {
+                                                if (textInput.isNotBlank()) {
+                                                    if (isControllerMode) {
+                                                        viewModel.setMode(AssistantMode.CLAUDE_CODE)
+                                                    } else {
+                                                        viewModel.setMode(AssistantMode.OLLAMA_CHAT)
+                                                    }
+                                                    viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
+                                                    textInput = ""
+                                                    keyboardController?.hide()
+                                                    focusManager.clearFocus()
                                                 }
-                                                viewModel.submitPrompt(textInput, voiceManager, isAvatarMode = false, isVoiceInput = false)
-                                                textInput = ""
-                                                keyboardController?.hide()
-                                                focusManager.clearFocus()
-                                            }
-                                        },
-                                        enabled = textInput.isNotBlank(),
-                                        colors = IconButtonDefaults.iconButtonColors(
-                                            containerColor = if (isControllerMode) Color(0xFF00FF7F) else Color(0xFF7C4DFF),
-                                            contentColor = if (isControllerMode) Color(0xFF0A1412) else Color.White,
-                                            disabledContainerColor = Color(0x22FFFFFF),
-                                            disabledContentColor = Color(0x44FFFFFF)
-                                        ),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Send",
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                            },
+                                            enabled = textInput.isNotBlank(),
+                                            colors = IconButtonDefaults.iconButtonColors(
+                                                containerColor = if (isControllerMode) Color(0xFF00FF7F) else Color(0xFF7C4DFF),
+                                                contentColor = if (isControllerMode) Color(0xFF0A1412) else Color.White,
+                                                disabledContainerColor = Color(0x22FFFFFF),
+                                                disabledContentColor = Color(0x44FFFFFF)
+                                            ),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "Send",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Slash Command / Skill / Agent Autocomplete Popup when typing "/"
-                        val trimmedInput = textInput.trimStart()
-                        val showSlashMenu = trimmedInput.startsWith("/") && !trimmedInput.contains(" ")
-                        val matchingSlashCommands = remember(trimmedInput, claudeCommands) {
-                            if (!showSlashMenu) emptyList()
-                            else {
-                                val query = trimmedInput.lowercase()
-                                claudeCommands.filter {
-                                    it.command.lowercase().startsWith(query) ||
-                                        it.label.lowercase().contains(query.removePrefix("/"))
-                                }.take(8)
+                            // Slash Command / Skill / Agent Autocomplete Popup when typing "/"
+                            val trimmedInput = textInput.trimStart()
+                            val showSlashMenu = trimmedInput.startsWith("/") && !trimmedInput.contains(" ")
+                            val matchingSlashCommands = remember(trimmedInput, claudeCommands) {
+                                if (!showSlashMenu) emptyList()
+                                else {
+                                    val query = trimmedInput.lowercase()
+                                    claudeCommands.filter {
+                                        it.command.lowercase().startsWith(query) ||
+                                            it.label.lowercase().contains(query.removePrefix("/"))
+                                    }.take(8)
+                                }
                             }
-                        }
 
-                        if (matchingSlashCommands.isNotEmpty()) {
-                            Surface(
-                                color = Color(0xFF141B24),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color(0x5500FF7F)),
-                                shadowElevation = 6.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 220.dp)
-                                    .padding(bottom = 6.dp)
-                            ) {
-                                LazyColumn(
-                                    modifier = Modifier.padding(vertical = 4.dp)
+                            if (matchingSlashCommands.isNotEmpty()) {
+                                Surface(
+                                    color = Color(0xFF141B24),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, Color(0x5500FF7F)),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .padding(bottom = 6.dp)
                                 ) {
-                                    items(matchingSlashCommands) { cmd ->
-                                        val catColor = when (cmd.category) {
-                                            "skill" -> Color(0xFF00E5FF)
-                                            "agent" -> Color(0xFFFFB300)
-                                            else -> Color(0xFF00FF7F)
-                                        }
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    textInput = "${cmd.command} "
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = cmd.command,
-                                                    color = catColor,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (cmd.description.isNotBlank()) {
+                                    LazyColumn(
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    ) {
+                                        items(matchingSlashCommands) { cmd ->
+                                            val catColor = when (cmd.category) {
+                                                "skill" -> Color(0xFF00E5FF)
+                                                "agent" -> Color(0xFFFFB300)
+                                                else -> Color(0xFF00FF7F)
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        textInput = "${cmd.command} "
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                                     Text(
-                                                        text = cmd.description,
-                                                        color = Color(0x99FFFFFF),
-                                                        fontSize = 11.sp,
+                                                        text = cmd.command,
+                                                        color = catColor,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFamily = FontFamily.Monospace,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                    if (cmd.description.isNotBlank()) {
+                                                        Text(
+                                                            text = cmd.description,
+                                                            color = Color(0x99FFFFFF),
+                                                            fontSize = 11.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            Surface(
-                                                color = catColor.copy(alpha = 0.18f),
-                                                shape = RoundedCornerShape(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = cmd.category.uppercase(),
-                                                    color = catColor,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                )
+                                                Surface(
+                                                    color = catColor.copy(alpha = 0.18f),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = cmd.category.uppercase(),
+                                                        color = catColor,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Compact Type Message Field (full width, less padding, max 3 lines, internal scroll)
-                        BasicTextField(
-                            value = textInput,
-                            onValueChange = { textInput = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    color = Color(0x22FFFFFF),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = Color(0x33FFFFFF),
-                                    shape = RoundedCornerShape(8.dp)
+                            // Compact Type Message Field (full width, less padding, max 3 lines, internal scroll)
+                            BasicTextField(
+                                value = textInput,
+                                onValueChange = { textInput = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        color = Color(0x22FFFFFF),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color(0x33FFFFFF),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ),
+                                maxLines = 3,
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 18.sp
                                 ),
-                            maxLines = 3,
-                            textStyle = TextStyle(
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp
-                            ),
-                            cursorBrush = SolidColor(Color(0xFF00E5FF)),
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (textInput.isEmpty()) {
-                                        Text(
-                                            text = if (isListening) {
-                                                if (spokenText.isNotBlank()) "Listening: \"$spokenText\"..." else "Listening... (speak to type)"
-                                            } else if (isProcessing) {
-                                                "Task running... (type new or stop)"
-                                            } else {
-                                                "Type message..."
-                                            },
-                                            color = Color(0x66FFFFFF),
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                cursorBrush = SolidColor(Color(0xFF00E5FF)),
+                                decorationBox = { innerTextField ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (textInput.isEmpty()) {
+                                            Text(
+                                                text = if (isListening) {
+                                                    if (spokenText.isNotBlank()) "Listening: \"$spokenText\"..." else "Listening... (speak to type)"
+                                                } else if (isProcessing) {
+                                                    "Task running... (type new or stop)"
+                                                } else {
+                                                    "Type message..."
+                                                },
+                                                color = Color(0x66FFFFFF),
+                                                fontSize = 13.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        innerTextField()
                                     }
-                                    innerTextField()
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
+                }
+
+                // Tablet / Big Screen Right Inspector Pane (Files Infrastructure & Session Diagrams)
+                if (showSplitInspector) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    ClaudeWorkspaceInspectorPane(
+                        messages = messages,
+                        isExecuting = isProcessing,
+                        textScale = COMPACT_TEXT_SCALE,
+                        onOpenFile = { path -> viewModel.openFileReader(path) },
+                        onShowProcessGraph = {
+                            viewModel.fetchSystemProcesses()
+                            showProcessGraphDialog = true
+                        },
+                        onClose = { showInspectorPane = false },
+                        modifier = Modifier
+                            .weight(0.36f)
+                            .fillMaxHeight()
+                            .padding(bottom = 4.dp)
+                    )
                 }
             }
         }
+    }
 
     if (showSettingsDialog) {
         AppSettingsDialog(
@@ -548,14 +625,38 @@ fun AssistantScreen(
             onDismiss = { showClaudeControllerDialog = false }
         )
     }
+
+    if (showInspectorDialog && !isLargeScreen) {
+        ClaudeWorkspaceInspectorDialog(
+            messages = messages,
+            isExecuting = isProcessing,
+            textScale = COMPACT_TEXT_SCALE,
+            onOpenFile = { path -> viewModel.openFileReader(path) },
+            onShowProcessGraph = {
+                viewModel.fetchSystemProcesses()
+                showProcessGraphDialog = true
+            },
+            onDismiss = { showInspectorDialog = false }
+        )
+    }
+
+    fileReaderState?.let { readerState ->
+        ClaudeFileReaderDialog(
+            state = readerState,
+            onDismiss = { viewModel.closeFileReader() }
+        )
+    }
 }
 
 /**
- * Compact Claude Code CLI Remote Controller Toolbar for out-of-office mobile execution.
+ * Compact Claude Code CLI Remote Controller Toolbar for out-of-office mobile & tablet execution.
  */
 @Composable
 fun ClaudeControllerBar(
     config: com.example.pocketassistant.data.ClaudeControllerConfig,
+    inspectorActive: Boolean = false,
+    inspectorCount: Int = 0,
+    onToggleInspector: () -> Unit = {},
     onOpenController: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -565,32 +666,32 @@ fun ClaudeControllerBar(
         border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = 0.5f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 3.dp)
             .clickable { onOpenController() }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 8.dp)
+                    .padding(end = 6.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = "Claude CLI Controller",
                     tint = Color(0xFF00FF7F),
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = config.modelShortName,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF00FF7F),
                     maxLines = 1,
@@ -602,12 +703,12 @@ fun ClaudeControllerBar(
                 ) {
                     Text(
                         text = config.displayPermissionMode,
-                        fontSize = 9.5.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF00FF7F),
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp)
                     )
                 }
                 Surface(
@@ -616,39 +717,77 @@ fun ClaudeControllerBar(
                 ) {
                     Text(
                         text = "Think: ${config.displayThinking}",
-                        fontSize = 9.5.sp,
+                        fontSize = 9.sp,
                         color = Color.White,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp)
                     )
                 }
             }
 
-            Surface(
-                color = Color(0x2800FF7F),
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(0.8.dp, Color(0x8800FF7F))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                // Files & Diagrams Inspector toggle
+                Surface(
+                    color = if (inspectorActive) Color(0x3300E5FF) else Color(0x1E00E5FF),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (inspectorActive) Color(0xFF00E5FF) else Color(0x6600E5FF)
+                    ),
+                    modifier = Modifier.clickable { onToggleInspector() }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Configure Claude CLI",
-                        tint = Color(0xFF00FF7F),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Config",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00FF7F),
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountTree,
+                            contentDescription = "Files & Diagrams Inspector",
+                            tint = Color(0xFF00E5FF),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = if (inspectorCount > 0) "Files ($inspectorCount)" else "Files",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00E5FF),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    color = Color(0x2800FF7F),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(0.8.dp, Color(0x8800FF7F)),
+                    modifier = Modifier.clickable { onOpenController() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Configure Claude CLI",
+                            tint = Color(0xFF00FF7F),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Config",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00FF7F),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -838,6 +977,9 @@ private fun CopyMessageButton(
 @Composable
 fun MessageBubble(
     msg: DisplayMessage,
+    textScale: Float = COMPACT_TEXT_SCALE,
+    isWideScreen: Boolean = false,
+    onOpenFile: ((String) -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
     onShowGraph: (() -> Unit)? = null
 ) {
@@ -851,34 +993,35 @@ fun MessageBubble(
         horizontalAlignment = alignment
     ) {
         if (isUser) {
-            // User Message Bubble
+            // User Message Bubble (compact for higher context density)
             Text(
                 text = "You",
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
                 color = Color(0xAAFFFFFF),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
             )
             Surface(
                 color = Color(0xFF6200EE),
                 shape = RoundedCornerShape(8.dp),
                 tonalElevation = 2.dp,
-                modifier = Modifier.widthIn(max = 300.dp)
+                modifier = Modifier.widthIn(max = if (isWideScreen) 480.dp else 300.dp)
             ) {
                 SelectionContainer {
                     Text(
                         text = msg.content,
                         color = Color.White,
-                        fontSize = 15.sp,
-                        modifier = Modifier.padding(14.dp)
+                        fontSize = (13.2f * textScale).sp,
+                        lineHeight = (18f * textScale).sp,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
                     )
                 }
             }
         } else if (isClaude) {
-            // Unified Claude Code Message Card (Emerald Green UI)
+            // Unified Claude Code Message Card (Emerald Green UI with rich Markdown, Files & Diagrams)
             val isExecuting = msg.isExecuting
             val isError = msg.content.contains("✗ Error") || msg.content.contains("❌") || msg.content.contains("Error:")
             val isStopped = msg.content.contains("🛑") || msg.content.contains("Stopped") || msg.content.contains("Interrupted")
-            val isSuccess = !isError && !isStopped
 
             val infiniteTransition = rememberInfiniteTransition(label = "claudePulse")
             val pulseAlpha by infiniteTransition.animateFloat(
@@ -895,66 +1038,67 @@ fun MessageBubble(
                 color = Color(0xFF0E1A18),
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(
-                    width = if (isExecuting) 1.5.dp else 1.2.dp,
-                    color = if (isExecuting) Color(0xFF00FF7F).copy(alpha = pulseAlpha) else Color(0xFF00FF7F).copy(alpha = 0.5f)
+                    width = if (isExecuting) 1.4.dp else 1.dp,
+                    color = if (isExecuting) Color(0xFF00FF7F).copy(alpha = pulseAlpha) else Color(0xFF00FF7F).copy(alpha = 0.45f)
                 ),
                 tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header Bar
+                    // Compact Header Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .background(Color(0xFF0B1513))
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "🤖 Claude Code",
-                            fontSize = 13.sp,
+                            fontSize = (12f * textScale).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF00FF7F)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Surface(
                             color = Color(0x3300FF7F),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.wrapContentSize(Alignment.Center)
                         ) {
                             Text(
-                                text = "Agent",
-                                fontSize = 10.sp,
+                                text = msg.modelName?.removePrefix("claude: ")?.ifBlank { "Agent" } ?: "Agent",
+                                fontSize = (9.5f * textScale).sp,
                                 color = Color(0xFF00FF7F),
                                 fontWeight = FontWeight.SemiBold,
                                 lineHeight = 10.sp,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
                             )
                         }
 
                         Spacer(modifier = Modifier.weight(1f))
 
-                        // Status Badge Capsule (Clean, un-stretched pill)
+                        // Status Badge Capsule
                         if (isExecuting) {
                             Surface(
                                 color = Color(0x3300FF7F),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, Color(0xFF00FF7F).copy(alpha = pulseAlpha)),
                                 modifier = Modifier.wrapContentSize(Alignment.Center)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(6.dp)
+                                            .size(5.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFF00FF7F).copy(alpha = pulseAlpha))
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "RUNNING",
-                                        fontSize = 10.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF00FF7F),
                                         fontFamily = FontFamily.Monospace,
@@ -981,27 +1125,23 @@ fun MessageBubble(
                             val badgeText = when {
                                 isError -> "✗ Error"
                                 isStopped -> "⚠️ Stopped"
-                                else -> "✓ Completed"
+                                else -> "✓ Done"
                             }
 
                             Surface(
                                 color = badgeBg,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, badgeBorder),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.8.dp, badgeBorder),
                                 modifier = Modifier.wrapContentSize(Alignment.Center)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = badgeText,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor,
-                                        lineHeight = 11.sp
-                                    )
-                                }
+                                Text(
+                                    text = badgeText,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    lineHeight = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
                             }
                         }
                     }
@@ -1017,7 +1157,7 @@ fun MessageBubble(
                         )
                     }
 
-                    // Structured Collapsible Thinking Block (ordered, bounded, collapsible)
+                    // Structured Collapsible Thinking Block
                     if (!msg.thinkingText.isNullOrBlank()) {
                         ClaudeThinkingSection(
                             thinkingText = msg.thinkingText,
@@ -1025,36 +1165,41 @@ fun MessageBubble(
                         )
                     }
 
-                    // Structured Collapsible Subagents & Skills Section (span/collapse, ordered, bounded)
+                    // Strip legacy tool/skill markers from content and extract touched files
                     val (effectiveSteps, bottomLineContent) = remember(msg.content, msg.subagentSteps) {
                         AssistantViewModel.parseStepsAndCleanContent(msg.content, msg.subagentSteps)
                     }
 
-                    if (effectiveSteps.isNotEmpty()) {
-                        ClaudeSubagentsSkillsSection(
-                            steps = effectiveSteps,
-                            isExecuting = isExecuting
+                    val touchedFiles = remember(effectiveSteps, bottomLineContent) {
+                        ClaudeMarkdownParser.extractTouchedFiles(effectiveSteps, bottomLineContent)
+                    }
+
+                    if (touchedFiles.isNotEmpty()) {
+                        TouchedFilesInfrastructureCard(
+                            files = touchedFiles,
+                            title = "Files Infrastructure",
+                            initiallyExpanded = false,
+                            textScale = textScale,
+                            onOpenFile = onOpenFile,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp)
                         )
                     }
 
-                    // Main Content (Pure Bottom Line!)
+                    // Rich Markdown + Diagrams + Code + FileTree Content (Compact & Easy to Read!)
                     if (bottomLineContent.isNotBlank()) {
-                        SelectionContainer {
-                            Text(
-                                text = bottomLineContent,
-                                color = Color(0xFFE8F5E9),
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.sp,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
-                        }
-                    } else if (isExecuting && msg.thinkingText.isNullOrBlank() && effectiveSteps.isEmpty()) {
+                        ClaudeResponseRenderer(
+                            content = bottomLineContent,
+                            textScale = textScale,
+                            onOpenFile = onOpenFile,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                        )
+                    } else if (isExecuting && msg.thinkingText.isNullOrBlank()) {
                         Text(
                             text = "⚡ Initializing and executing command...",
                             color = Color(0x9900FF7F),
-                            fontSize = 13.sp,
+                            fontSize = (12f * textScale).sp,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
                         )
                     }
 
